@@ -1,0 +1,4 @@
+# Atech SDK: alpha, pinned so the whole team builds the same way. [ota] = Bluetooth upload + `atech net scan`.
+atech[ota]==1.0.0a16
+# Laptop <-> board WiFi link (server/board_link.py)
+websockets>=13

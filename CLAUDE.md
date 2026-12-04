@@ -24,6 +24,11 @@ Atech IMU on a lower-back belt clip → WiFi → laptop runs the detection model
 - Board → server: `{"type":"imu","rate_hz":N,"t":[...],"ax":[...],"ay":[...],"az":[...]}` every ~100 ms
 - Board → server: `{"type":"event","event":"manual_cue"}` / `"manual_cue_off"`
 - Server → board: `{"cmd":"cue_on","bpm":100}`, `{"cmd":"cue_off"}`, `{"cmd":"speaker","enabled":true|false}`, `{"cmd":"state","value":"walking"|"freeze"|"cue"}`
+- Board → server (safety/demo, added 2026-12-04): `{"type":"event","event":"sos"}`, `"sos_cancel"`, `"demo_freeze"`
+- Server → board (safety/demo): `{"cmd":"alert","value":"countdown"|"sent"|"cancelled"|"none","seconds":N}`, `{"cmd":"mode","value":"live"|"sim"}`
+- Safety: never dial a real emergency number; simulated data (`source = sim`) can never send a real alert. See PLAN.md "Safety button and demo trigger".
+- **As built (2026-12-04, firmware/stepbeat):** IMU message is `{"type":"imu","seq":N,"rate_hz":~50,"dropped":N,"t":[ms x5],"ax":[g x5],"ay":[...],"az":[...],"gz":[deg/s x5],"pitch":deg,"roll":deg,"tilt":deg}`, ~every 100 ms, only NEW readings (~50 Hz; the IMU driver refreshes every ~20 ms). Use `seq` to detect lost batches.
+- **Transport as built:** the **board serves** the WebSocket at `ws://atech-58b0d8.local:81` and the laptop connects as a client (`server/board_link.py`, `BoardLink`); this replaces the `ws://<laptop>:8000/ws/device` line below. The laptop's dashboard WebSocket stays on the laptop.
 - Transport: WebSocket `ws://<laptop>:8000/ws/device`, USB serial (same JSON, one message per line) as fallback.
 
 ## Repo layout

@@ -23,7 +23,22 @@ A small wearable on the lower back detects a Parkinson's **freeze of gait** and 
 | Power bank (USB-C) | makes it wearable |
 | **AirPods** paired to the laptop (or a phone) | primary beat |
 
-**Slots: screen 2 + speaker 2 + sensor 1 + LEDs 1 = 6.** That fits the 8-port (40×40 mm) or the 10-port front face.
+| **Button** (`button`, V2 has an RGB light) | safety (SOS), manual cue, demo trigger: see "Safety button" below |
+| **USB-C module** (power from the power bank) | sits in **port 10**, which the SDK reserves for it; no `project.yaml` entry |
+
+### 10-port layout (proposed, 7 module slots + USB-C)
+| Port | Module | Face | Why |
+|---|---|---|---|
+| 1+2 | Screen | front (outward) | wearer and judges can read it |
+| 3 | Button | front | reachable by the wearer's hand |
+| 4+5 | Speaker | front | sound not muffled by the body |
+| 6 | LED grid | front | visible |
+| 7 | Orientation sensor | back (toward the body) | doesn't need to be seen; magnitude features don't care about orientation |
+| 8, 9 | free | back | spare |
+| 10 | USB-C module | — | power bank in |
+- [x] **Layout confirmed on hardware (2026-12-04):** `firmware/stepbeat/project.yaml` flashed with the SDK's default feedback. Sensor answered on port 7 (`atech check`), and screen, button, speaker and LED grid confirmed by eye and ear. Board on USB at `/dev/cu.usbmodem1101`.
+
+_(Earlier note, before the button was added:)_ **Slots: screen 2 + speaker 2 + sensor 1 + LEDs 1 = 6.** That fits the 8-port (40×40 mm) or the 10-port front face.
 - [ ] Confirm which board we have and which port each module is in (don't guess; run `atech view` and compare).
 
 **Facts that shape the design (checked in the SDK):**
@@ -31,6 +46,35 @@ A small wearable on the lower back detects a Parkinson's **freeze of gait** and 
 - The SDK's sensor is a **6-axis IMU** (accelerometer ±2 g, gyroscope, read 100 times a second); there's no 9-axis/magnetometer driver. That's fine: Daphnet is accelerometer-only, and we use acceleration magnitude.
 - The SDK only talks over USB. **WiFi streaming is our own code** (`WiFi.h` + a WebSocket library in `project.yaml` `libraries:`).
 - Bluetooth range: the wearer stays within ~10 m of whatever the AirPods are paired to. For the demo, that's the laptop. Stretch: a phone in the wearer's pocket opens the dashboard's listen page and plays the beat itself.
+
+## Safety button and demo trigger (designed 2026-12-04)
+
+**Key idea: a freeze is not an emergency.** People with Parkinson's can freeze many times a day, so calling 112/911 on every freeze would be wrong and would get the device switched off. We escalate only when something looks really wrong, always give the wearer a chance to cancel, and **never dial a real emergency number in a prototype**.
+
+### Button presses (one button, presses that can't be confused)
+| Press | Action | Why this press |
+|---|---|---|
+| **Single tap** | Manual beat on/off (`manual_cue` / `manual_cue_off`) | Most common action; covers completely still freezes, which motion can't detect |
+| **Long press (2 s)** | **SOS**: ask for help now | Hard to trigger by accident (tremor makes short presses, not 2 s holds) |
+| **Tap during a countdown** | Cancel the alert ("I'm OK") | One simple, obvious action |
+| **Triple tap** | **Demo trigger** (only in demo mode, see below) | Deliberate, and does nothing in normal use |
+
+### Escalation ladder (automatic)
+1. **Freeze detected** → beat in the AirPods, screen "FREEZE: beat on", LEDs blue. No alert.
+2. **Freeze lasts > 30 s, or a fall is detected** (impact > ~2 g plus a big tilt change, then stillness) → **countdown 15 s**: screen "Need help? Tap = I'm OK", button flashes red, speaker chirps every second.
+3. **No tap before it ends, or SOS long press** → **alert sent**: dashboard full-screen red alert ("Help requested: freeze 34 s / fall, time, last state"), plus a push notification to a caregiver's phone (e.g. ntfy.sh, free and quick to set up). Screen "Help is being contacted", button solid red.
+4. **In the prototype the "call 112/911" step is a mock**: the dashboard shows "Would call 112 here (prototype: not dialled)". A real product would go through a certified alarm service or the paired phone. Say this plainly in the pitch.
+
+### Demo trigger: "what happens live" (the simulation safeguard)
+Goal: a teammate wears the belt, stands still, presses the button, and the **whole real system** reacts as if a real patient froze: board screen, LEDs, AirPods beat, dashboard, decision log. No acting.
+- **Triple tap** → server injects a **real Daphnet patient freeze clip** into the live pipeline in place of the sensor data for ~20 s, then switches back to live automatically.
+- **Safeguards:**
+  - Works **only when demo mode is on** (a dashboard toggle, off by default). In normal mode a triple tap does nothing.
+  - **Always labelled**: screen shows "SIMULATION", dashboard shows the badge "Simulated: real patient recording S0X", log rows get `source = sim`. (Golden rule 3: never present simulated data as live.)
+  - **Simulated freezes can never send a real alert.** The escalation ladder runs, so judges can see the countdown, but the final step is always the mock, even if caregiver push is set up.
+  - **Escape hatch**: a single tap, or the dashboard "Stop simulation" button, ends it at once.
+  - Optional second demo clip: "freeze lasting 35 s" to show the full ladder up to the alert.
+- Also on the dashboard: buttons "Simulate freeze" and "Simulate fall", same pipeline, same labels, for when no one is wearing the device.
 
 ## Atech SDK features we should use (researched in the SDK source, 1.0.0a16)
 
@@ -75,14 +119,36 @@ A small wearable on the lower back detects a Parkinson's **freeze of gait** and 
 - [ ] `firmware/stepbeat/`: sensor + screen + LEDs + speaker in `project.yaml`.
 - [ ] Join the hotspot (SSID/password from a gitignored `secrets.h`), connect to `ws://<laptop>:8000/ws/device`, send `{"type":"imu","rate_hz":N,"t":[...],"ax":[...],"ay":[...],"az":[...]}` every 100 ms.
   - Better: add `ota: true` and save the hotspot with `atech net wifi <ssid>` (stored on the board, no `secrets.h` needed, and we can reflash over Bluetooth while it's worn).
+- [x] **WiFi streaming works (2026-12-04)**, `firmware/stepbeat/` + `python -m server.board_link [--test-commands]`, on the "Lukas iPhone" hotspot:
+  - **~50 new IMU readings/s** (the SDK's IMU driver refreshes every ~20 ms; the board sends only new readings, true timestamps ±10 ms), batches of 5 every ~100 ms, **0 lost batches, 0 repeats**, delivery delay mostly 50–400 ms (peaks ~800 ms).
+  - Board **serves** the WebSocket (`ws://atech-58b0d8.local:81`); the laptop connects by name, so a changing laptop IP doesn't matter. First handshake can take ~10 s on the hotspot.
+  - **Bluetooth is off** (`ota: [wifi]`): with BLE on, the shared radio gave 2–4 s dropouts, and `WiFi.setSleep(false)` makes the ESP32 abort/reboot-loop. Reflash = USB or `atech upload firmware/stepbeat --wifi`. (The Bluetooth-reflash task above is dropped for this reason.)
+  - Network runs in its own FreeRTOS task with queues: a WiFi stall delays data (buffered ~5 s) but never stops sampling.
+  - iPhone hotspot: **Maximize Compatibility** on (ESP32 is 2.4 GHz only); Mac must be on the same hotspot.
+- [x] All commands verified on the stream (state, cue_on/off, speaker, mode sim, alert countdown/sent). _Still to confirm by eye/ear and button presses: run `python -m server.board_link --test-commands` and tap / triple-tap / hold 2 s._
 - [ ] Receive `cue_on` / `cue_off` / `state`: update screen + LEDs; speaker beat when backup audio is on.
 - [ ] Screen shows WiFi status, so we can see a connection problem without a laptop.
+- [ ] **SDK extras for Phase 1:**
+  - [x] Board: **10-port** (`board: 10port`, "Atech 10-Port Double-Sided Medium Board": OTA, 8 MB, tested ports). Decided 2026-12-04.
+  - [ ] Record which port each module is in (front face 1–6; doubles fit [1,2], [2,3], [4,5], [5,6], [7,8]; a double never bridges front and back).
+  - [ ] `ota: true` in `project.yaml`; first upload over USB saves the OTA key and prints the board name (`atech-xxxxxx`).
+  - [ ] `atech net wifi <hotspot>` once over USB; `atech net status` shows it connected with an IP.
+  - [ ] Test a **Bluetooth reflash** with the board on the power bank: `atech upload firmware/stepbeat --ble`.
+  - [ ] Status screen with `atech_ui.h`: `drawHeader` (Stepbeat + WiFi icon), `drawCard` (WALKING / FREEZE / CUE), `drawProgressBar` (freeze score), `drawValueRow` (BPM). Colours `ATECH_OK` / `ATECH_ALERT`.
+  - [ ] `EveryTimer` for the 100 ms batches and screen redraw (never `delay()`).
+  - [ ] Add to each batch: `pitch`, `roll`, `tilt` and gyro `gz` (turn rate), so the server can rule out sitting down/falling and detect turns.
+  - [ ] `calibrateGyro()` in `setup()` while the board is still.
+  - [ ] Speaker sounds: short rising motif = cue start, falling motif = cue stop, `playTone` click = backup metronome.
+- [ ] **Button** (port 3): `button.getGesture()` → tap = `manual_cue` toggle, long press = `sos`, triple tap = `demo_freeze`; tap during countdown = `sos_cancel`. `button.setGestureTiming(400, 2000)` for a 2 s long press. Button light: off normally, flashing red during countdown, solid red when alert sent.
+- [ ] Handle `{"cmd":"alert","value":"countdown"|"sent"|"cancelled"|"none","seconds":N}` → screen, LEDs, button light, chirp.
+- [ ] Screen shows "SIMULATION" whenever the server says the data is simulated (`{"cmd":"mode","value":"live"|"sim"}`).
 - **Check:** on the power bank, no cable, the laptop receives ~100 Hz and the screen/LEDs follow the laptop's commands.
 
 ### Phase 2: The model (ML person, ≈4 h, in parallel with Phase 1)
 - [ ] Load Daphnet (trunk sensor = lower back), drop label 0, mg → g.
 - [ ] `ml/features.py`: resample 64 Hz, 2 s windows every 0.25 s; features on acceleration magnitude: band power 0.5–3 Hz (walking), 3–8 Hz (freeze/trembling), **freeze index**, energy, dominant frequency.
 - [ ] Baseline rule first (freeze index + minimum energy), then a gradient-boosting model. Keep whichever is better.
+- [ ] Extra rules from the board's tilt and gyro (live only; Daphnet has no gyro): **no cue** if tilt jumped (sat down, bent over, fell); flag **turning** (high gyro `gz`) as a high-risk moment and lower the freeze threshold slightly. Measure the effect in the everyday-stop test.
 - [ ] Leave-one-patient-out evaluation: freezes caught, false alarms per hour, detection delay. Results go to `docs/results.md`.
 - **Check:** a results table we can put on a slide.
 
@@ -95,12 +161,26 @@ A small wearable on the lower back detects a Parkinson's **freeze of gait** and 
   3. **Decisions**: big state badge (WALKING / FREEZE / CUE), confidence, a log of every decision with time and reason.
   4. **Audio to AirPods**: "Now playing: metronome 100 BPM", a pulsing beat indicator, output device, volume, mute, and a toggle for the board speaker as backup.
 - [ ] "Start" button to unlock audio (browsers block sound until a click).
+- [ ] **Safety and demo logic in the server:**
+  - [ ] Escalation ladder: freeze > 30 s or fall → 15 s countdown → alert; `sos` skips straight to alert; `sos_cancel` or walking again cancels.
+  - [ ] Fall detector: impact spike + large tilt change + stillness (uses the board's `tilt` and acceleration).
+  - [ ] Alert = dashboard full-screen alert + optional caregiver push (ntfy.sh topic in an env var). **Never dials a number**; shows "Would call 112 (prototype: not dialled)".
+  - [ ] Demo mode toggle (off by default). `demo_freeze` from the button or "Simulate freeze/fall" on the dashboard → inject a real Daphnet clip, `source = sim`, send `mode: sim` to the board, auto-return to live. Simulated events can never send a real push.
+  - [ ] Log every alert with source, reason, and whether it was cancelled.
+- [ ] **SDK extras for Phase 3:**
+  - [ ] **Live 3D twin** panel: copy `motherboard-10port.glb`, `orientation-sensor.glb`, `screen.glb`, `speaker.glb`, `led-grid.glb` from `.venv/lib/python3.14/site-packages/atech/view/glb/` into `dashboard/models/`; render with three.js; rotate with live pitch/roll; tint red during a freeze.
+  - [ ] Find the board by name (`atech-xxxxxx.local`, mDNS) instead of a hardcoded IP; show "Board: connected / last packet N ms ago" on the dashboard.
+  - [ ] Server tests without hardware using the SDK's `MockTransport` plus Daphnet replay.
 - **Check:** the replay of a real freeze makes the dashboard go red, the beat plays in the AirPods, and the board lights up.
 
 ### Phase 4: Integrate, test, film (everyone, last ≈8 h)
 - [ ] Live on a teammate with the power bank: walking, stopping at a "traffic light", turning, sitting. **No false beats.** Log any that happen and tune.
 - [ ] Belt clip: board + power bank, fixed orientation.
 - [ ] Film the demo: (1) live walk and normal stop, no beat; (2) replayed real freeze, beat in the AirPods + board reacts; (3) results slide.
+  - Better take for (2): wearer triple-taps in demo mode → "SIMULATION: real patient recording" on screen and dashboard → beat in AirPods → (long clip) countdown → tap "I'm OK" to cancel. Shows freeze help **and** safety in one shot.
+  - Show the SOS long press → caregiver push arriving on a phone, with "Would call 112 (prototype)".
+- [ ] Venue checklist, when something breaks: `atech check` (which modules answered) → `atech net status` (WiFi/IP) → dashboard "last packet" → reflash over Bluetooth if needed.
+- [ ] Film the 3D twin moving with the wearer, side by side with the real person: a strong shot for the video.
 - [ ] **Feature freeze at hour 18.** After that: bug fixes and the video only.
 
 ## Team split (4 people)
@@ -109,16 +189,21 @@ A small wearable on the lower back detects a Parkinson's **freeze of gait** and 
 | Phase 1, belt clip | Phase 2 | Phase 3 | Problem research, shot list, slides, video edit |
 
 ## Cut list (drop from the top if behind)
+0. Turning detection tweak (keep the tilt "sat down" rule, it's cheap).
 1. Phone-as-receiver stretch.
+1b. 3D twin panel (cut only if the other 3 dashboard panels aren't done; it's a big crowd-pleaser).
 2. Gradient-boosting model (ship the baseline rule; it's honest and explainable).
 3. Board speaker backup.
 4. LED grid (the screen already shows state).
 **Never cut:** WiFi streaming on battery, the replay demo, the dashboard, honest results.
+**Safety cut order (if behind):** caregiver phone push → fall detector → 30 s auto-escalation. **Keep** the SOS long press + countdown + dashboard alert, and the demo trigger with its "SIMULATION" labels.
 
 ## Risks
 | Risk | Fallback |
 |---|---|
 | WiFi drops on the hotspot | USB serial with a long cable for the filmed take; screen shows WiFi status |
+| IMU gives ~50 new readings/s, not 100 (measured) | Fine for the 0.5–8 Hz gait bands; server resamples 50 → 64 Hz like Daphnet. Note it in results. |
+| Delivery delay peaks ~800 ms on the iPhone hotspot | Keep detection + smoothing lean; measure end-to-end cue delay; a laptop hotspot may be faster |
 | AirPods latency or pairing | Board speaker (already tested) |
 | ±2 g sensor clips on hard steps | We use magnitude + frequency bands; clipping barely affects them. Note it. |
 | Board mounted differently from Daphnet | Orientation-free features (magnitude), a short calibration walk |

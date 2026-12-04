@@ -1,0 +1,331 @@
+name: stepbeat
+board: 10port
+# WiFi: joins the network saved with `atech net wifi <ssid>` (stored on the board,
+# never in this repo) and takes new firmware over WiFi.
+# Bluetooth is OFF on purpose: the ESP32 shares one radio between WiFi and BLE, and
+# with BLE on the IMU stream had 2-4 s dropouts and WiFi power-save could not be
+# disabled (measured 2026-12-04). Reflash over USB or `atech upload --wifi`.
+ota: [wifi]
+feedback: false
+libraries:
+  - links2004/WebSockets@^2.4.1
+  - bblanchon/ArduinoJson@^7.0.0
+# Port 10: USB-C power module (reserved by the SDK, no entry needed).
+# Layout confirmed on hardware 2026-12-04.
+modules:
+  - {id: st7735_tft, instance: screen,  ports: [1, 2]}   # front
+  - {id: button,     instance: button,  port: 3}         # front
+  - {id: speaker,    instance: speaker, ports: [4, 5]}   # front
+  - {id: neopixel,   instance: led,     port: 6}         # front
+  - {id: icm40608,   instance: imu,     port: 7}         # back, toward the body
+
+# Link: the board serves a WebSocket on port 81; the laptop connects to
+# ws://<board-name>.local:81 (the board's name never changes, the laptop's IP on a
+# hotspot does). Messages follow CLAUDE.md "Device <-> server protocol".
+#
+# Threads: loop() (core 1) owns every module: samples the IMU at 100 Hz, button,
+# screen, LEDs, speaker. A network task (core 0) owns the WebSocket and touches no
+# module. They talk through FreeRTOS queues, so a WiFi stall delays delivery but
+# never stops sampling (measured before this split: sampling fell to 2-40 Hz
+# during hotspot stalls).
+code:
+  globals: |
+    #include <WiFi.h>
+    #include <WebSocketsServer.h>
+    #include <ArduinoJson.h>
+
+    // ---------- shared between loop() and the network task (queues + flags only) ----------
+    // The IMU driver refreshes its cached reading every ~20 ms (measured: ~49 new
+    // readings/s). loop() checks at 100 Hz and keeps only NEW readings, so the
+    // stream is ~50 Hz with true timestamps (+-10 ms) and no duplicated samples.
+    static const int BATCH = 5;                        // 5 new readings = ~100 ms
+    struct ImuBatch {
+      uint32_t seq;
+      uint32_t t[BATCH];
+      float ax[BATCH], ay[BATCH], az[BATCH], gz[BATCH];
+      float pitch, roll, tilt, rateHz;
+    };
+    struct TextMsg { char s[256]; };                   // a command in, or an event out
+
+    static QueueHandle_t qBatches;                     // loop -> net: IMU batches (5 s buffer)
+    static QueueHandle_t qEventsOut;                   // loop -> net: button events
+    static QueueHandle_t qCmdsIn;                      // net -> loop: commands from the laptop
+    static volatile bool linkUp = false;               // set by the net task
+    static volatile uint32_t droppedBatches = 0;       // buffer overflow while the link was down
+
+    // ---------- network task: owns the WebSocket, never touches a module ----------
+    static WebSocketsServer ws(81);
+    static int wsClient = -1;
+    static char out[1700];
+
+    static void onWs(uint8_t num, WStype_t type, uint8_t* payload, size_t len) {
+      if (type == WStype_CONNECTED) {
+        if (wsClient >= 0 && wsClient != num) ws.disconnect(wsClient);   // newest laptop wins
+        wsClient = num;
+        xQueueReset(qBatches);                         // start the new session with fresh data
+        linkUp = true;
+      } else if (type == WStype_DISCONNECTED) {
+        if (num == wsClient) { wsClient = -1; linkUp = false; }
+      } else if (type == WStype_TEXT) {
+        TextMsg m;
+        size_t n = len < sizeof(m.s) - 1 ? len : sizeof(m.s) - 1;
+        memcpy(m.s, payload, n); m.s[n] = 0;
+        xQueueSend(qCmdsIn, &m, 0);
+      }
+    }
+
+    static int appendFloats(int n, const char* name, const float* v, int prec) {
+      n += snprintf(out + n, sizeof(out) - n, ",\"%s\":[", name);
+      for (int i = 0; i < BATCH; i++)
+        n += snprintf(out + n, sizeof(out) - n, i ? ",%.*f" : "%.*f", prec, v[i]);
+      return n + snprintf(out + n, sizeof(out) - n, "]");
+    }
+
+    static void sendBatch(const ImuBatch& b) {
+      int n = snprintf(out, sizeof out, "{\"type\":\"imu\",\"seq\":%lu,\"rate_hz\":%.1f,\"dropped\":%lu,\"t\":[",
+                       (unsigned long)b.seq, b.rateHz, (unsigned long)droppedBatches);
+      for (int i = 0; i < BATCH; i++)
+        n += snprintf(out + n, sizeof(out) - n, i ? ",%lu" : "%lu", (unsigned long)b.t[i]);
+      n += snprintf(out + n, sizeof(out) - n, "]");
+      n = appendFloats(n, "ax", b.ax, 4);
+      n = appendFloats(n, "ay", b.ay, 4);
+      n = appendFloats(n, "az", b.az, 4);
+      n = appendFloats(n, "gz", b.gz, 2);
+      n += snprintf(out + n, sizeof(out) - n, ",\"pitch\":%.1f,\"roll\":%.1f,\"tilt\":%.1f}", b.pitch, b.roll, b.tilt);
+      ws.sendTXT(wsClient, out, n);
+    }
+
+    static void netTask(void*) {
+      bool started = false;
+      ImuBatch b;
+      TextMsg m;
+      for (;;) {
+        if (!started && WiFi.status() == WL_CONNECTED) {
+          // Power-save off = lower latency. Only allowed because Bluetooth is off
+          // (ota: [wifi]); with BLE on this call makes the ESP32 abort and reboot-loop.
+          WiFi.setSleep(false);
+          ws.begin();
+          ws.onEvent(onWs);
+          started = true;
+        }
+        if (started) {
+          ws.loop();
+          if (wsClient >= 0) {
+            while (xQueueReceive(qEventsOut, &m, 0) == pdTRUE) ws.sendTXT(wsClient, m.s);
+            for (int i = 0; i < 5 && xQueueReceive(qBatches, &b, 0) == pdTRUE; i++) sendBatch(b);
+          }
+        }
+        vTaskDelay(pdMS_TO_TICKS(2));
+      }
+    }
+
+    // ---------- loop() side: state, modules ----------
+    static String stateName = "walking";      // walking | freeze | cue (from the laptop)
+    static bool cueOn = false;
+    static int bpm = 100;
+    static bool speakerEnabled = false;       // board speaker as backup beat
+    static bool simMode = false;              // laptop is injecting a recorded freeze
+    static String alertState = "none";        // none | countdown | sent | cancelled
+    static int alertSeconds = 0;
+    static uint32_t alertSetMs = 0;
+    static bool manualCue = false;            // wearer tapped for a beat
+    static float rateHz = 0;
+
+    static void sendEvent(const char* ev) {
+      if (!linkUp) return;
+      TextMsg m;
+      snprintf(m.s, sizeof m.s, "{\"type\":\"event\",\"event\":\"%s\"}", ev);
+      xQueueSend(qEventsOut, &m, 0);
+    }
+
+    static void cueStartSound() { speaker.playNote(NOTE_C5, 90); speaker.playNote(NOTE_E5, 90); speaker.playNote(NOTE_G5, 120); }
+    static void cueStopSound()  { speaker.playNote(NOTE_G5, 90); speaker.playNote(NOTE_E5, 90); speaker.playNote(NOTE_C5, 120); }
+
+    static void handleCmd(const char* s) {
+      JsonDocument doc;
+      if (deserializeJson(doc, s)) return;
+      String cmd = doc["cmd"] | "";
+      if (cmd == "cue_on") {
+        bpm = doc["bpm"] | 100;
+        if (!cueOn && speakerEnabled) cueStartSound();
+        cueOn = true;
+      } else if (cmd == "cue_off") {
+        if (cueOn && speakerEnabled) cueStopSound();
+        cueOn = false;
+      } else if (cmd == "speaker") {
+        speakerEnabled = doc["enabled"] | false;
+      } else if (cmd == "state") {
+        stateName = doc["value"] | "walking";
+      } else if (cmd == "alert") {
+        alertState = doc["value"] | "none";
+        alertSeconds = doc["seconds"] | 0;
+        alertSetMs = millis();
+      } else if (cmd == "mode") {
+        simMode = String(doc["value"] | "live") == "sim";
+      }
+    }
+
+    static void stateColor(uint8_t& r, uint8_t& g, uint8_t& b) {
+      if (alertState == "countdown" || alertState == "sent") { r = 255; g = 0; b = 0; return; }
+      if (!linkUp)                       { r = 120; g = 60;  b = 0;   return; }   // amber: no laptop
+      if (cueOn || stateName == "cue")   { r = 0;   g = 60;  b = 255; return; }   // blue: beat on
+      if (stateName == "freeze")         { r = 255; g = 0;   b = 0;   return; }   // red
+      r = 0; g = 255; b = 0;                                                      // green: walking
+    }
+
+    static void drawScreen() {
+      screen.clear();
+      int w = screen.width();
+      char line[40];
+
+      if (alertState == "countdown") {
+        int left = alertSeconds - (int)((millis() - alertSetMs) / 1000);
+        if (left < 0) left = 0;
+        screen.fillScreen(ATECH_ALERT);
+        screen.setTextColor(ATECH_FG);
+        screen.setTextSize(2);
+        screen.setCursor(14, 8);  screen.print("NEED HELP?");
+        screen.setTextSize(1);
+        snprintf(line, sizeof line, "Tap = I'm OK   %ds", left);
+        screen.setCursor(14, 34); screen.print(line);
+        if (simMode) { screen.setCursor(14, 48); screen.print("SIMULATION"); }
+        atech::drawProgressBar(screen, 64, alertSeconds ? (float)left / alertSeconds : 0, ATECH_FG);
+        screen.display();
+        return;
+      }
+      if (alertState == "sent") {
+        screen.fillScreen(ATECH_ALERT);
+        screen.setTextColor(ATECH_FG);
+        screen.setTextSize(2);
+        screen.setCursor(8, 12); screen.print("HELP IS");
+        screen.setCursor(8, 32); screen.print("CONTACTED");
+        screen.setTextSize(1);
+        screen.setCursor(8, 60); screen.print(simMode ? "SIMULATION: no real alert" : "Caregiver alerted");
+        screen.display();
+        return;
+      }
+
+      atech::drawHeader(screen, simMode ? "STEPBEAT   SIMULATION" : "STEPBEAT");
+      bool wifiOk = WiFi.status() == WL_CONNECTED;
+      screen.fillCircle(w - 12, 8, 3, linkUp ? ATECH_OK : (wifiOk ? ATECH_WARN : ATECH_ALERT));
+
+      const char* big = "WALKING";
+      uint16_t col = ATECH_OK;
+      if (!linkUp)                          { big = manualCue ? "BEAT (local)" : "NO LAPTOP"; col = ATECH_WARN; }
+      else if (cueOn || stateName == "cue") { big = "BEAT ON"; col = ATECH_ACCENT; }
+      else if (stateName == "freeze")       { big = "FREEZE";  col = ATECH_ALERT; }
+      screen.setTextSize(2);
+      screen.setTextColor(col);
+      screen.setCursor(8, 22);
+      screen.print(big);
+
+      screen.setTextSize(1);
+      screen.setTextColor(ATECH_MUTED);
+      snprintf(line, sizeof line, "%d BPM  %.0f Hz  %s", bpm, rateHz, speakerEnabled ? "SPK" : "");
+      screen.setCursor(8, 46); screen.print(line);
+      if (wifiOk) snprintf(line, sizeof line, "%s :81", WiFi.localIP().toString().c_str());
+      else        snprintf(line, sizeof line, "WiFi: joining...");
+      screen.setCursor(8, 62); screen.print(line);
+      screen.display();
+    }
+
+  setup: |
+    qBatches   = xQueueCreate(50, sizeof(ImuBatch));   // ~5 s of data while the link is down
+    qEventsOut = xQueueCreate(8,  sizeof(TextMsg));
+    qCmdsIn    = xQueueCreate(8,  sizeof(TextMsg));
+    xTaskCreatePinnedToCore(netTask, "stepbeat_net", 8192, nullptr, 1, nullptr, 0);
+
+    imu.calibrateGyro();                  // board must be still for ~1 s at boot
+    button.setGestureTiming(400, 2000);   // multi-tap window 400 ms, long press 2 s
+    led.setAll(120, 60, 0); led.show();
+
+  loop: |
+    static EveryTimer screenTimer;
+    static EveryTimer blinkTimer;
+    static uint32_t nextSampleUs = micros();
+    static uint32_t rateCount = 0, rateStartMs = millis();
+    static uint32_t seq = 0;
+    static ImuBatch cur;
+    static int bn = 0;
+    static uint32_t lastBeatMs = 0, lastChirpMs = 0;
+    static bool blinkOn = false, wasLinked = false;
+    static uint32_t lastLedRgb = 0xFFFFFFFF;
+
+    // 1. Commands from the laptop; reset to a safe state when the laptop goes away
+    TextMsg m;
+    while (xQueueReceive(qCmdsIn, &m, 0) == pdTRUE) handleCmd(m.s);
+    bool lk = linkUp;
+    if (wasLinked && !lk) { cueOn = false; simMode = false; alertState = "none"; stateName = "walking"; }
+    wasLinked = lk;
+
+    // 2. IMU: check at 100 Hz, keep only new readings (~50 Hz), batches of 5 -> queue (oldest dropped if the link is down > ~5 s)
+    uint32_t nowUs = micros();
+    if ((int32_t)(nowUs - nextSampleUs) >= 0) {
+      nextSampleUs += 10000;
+      if ((int32_t)(nowUs - nextSampleUs) > 50000) nextSampleUs = nowUs + 10000;   // resync after a stall
+      static float lx = NAN, ly = NAN, lz = NAN, lg = NAN;
+      float ax, ay, az, gz;
+      imu.readAll(&ax, &ay, &az, nullptr, nullptr, &gz, nullptr);
+      bool fresh = !(ax == lx && ay == ly && az == lz && gz == lg);   // skip the driver's repeats
+      if (fresh) {
+        lx = ax; ly = ay; lz = az; lg = gz;
+        cur.ax[bn] = ax; cur.ay[bn] = ay; cur.az[bn] = az; cur.gz[bn] = gz;
+        cur.t[bn] = millis();
+        bn++; rateCount++;
+      }
+      if (bn == BATCH) {
+        cur.seq = seq++;
+        cur.pitch = imu.getPitch(); cur.roll = imu.getRoll(); cur.tilt = imu.getTiltAngle();
+        cur.rateHz = rateHz;
+        if (lk) {
+          if (xQueueSend(qBatches, &cur, 0) != pdTRUE) {
+            ImuBatch old; xQueueReceive(qBatches, &old, 0); droppedBatches++;
+            xQueueSend(qBatches, &cur, 0);
+          }
+        }
+        bn = 0;
+      }
+    }
+    if (millis() - rateStartMs >= 1000) {
+      rateHz = rateCount * 1000.0f / (millis() - rateStartMs);
+      rateCount = 0; rateStartMs = millis();
+    }
+
+    // 3. Button: tap = beat on/off (or "I'm OK" during a countdown),
+    //    long press 2 s = SOS, triple tap = demo freeze (server ignores it unless demo mode is on)
+    AtechGesture g = button.getGesture();
+    if (g == GESTURE_TAP) {
+      if (alertState == "countdown") sendEvent("sos_cancel");
+      else { manualCue = !manualCue; sendEvent(manualCue ? "manual_cue" : "manual_cue_off"); }
+    } else if (g == GESTURE_LONG_PRESS) {
+      sendEvent("sos");
+    } else if (g == GESTURE_TRIPLE_TAP) {
+      sendEvent("demo_freeze");
+    }
+
+    // 4. Beat on the board speaker: when the laptop asks for it (backup audio),
+    //    or locally when the wearer taps for a beat and there is no laptop.
+    bool localBeat = manualCue && !lk;
+    if ((cueOn && speakerEnabled) || localBeat) {
+      uint32_t period = 60000UL / (uint32_t)max(bpm, 30);
+      if (millis() - lastBeatMs >= period) { speaker.playTone(880, 40); lastBeatMs = millis(); }
+    }
+
+    // 5. Alert: button light flashes red + chirp each second during the countdown
+    if (alertState == "countdown") {
+      if (blinkTimer.ready(250)) { blinkOn = !blinkOn; if (blinkOn) button.setColor(255, 0, 0); else button.off(); }
+      if (millis() - lastChirpMs >= 1000) { speaker.playTone(1320, 60); lastChirpMs = millis(); }
+    } else if (alertState == "sent") {
+      if (!button.isLit()) button.setColor(255, 0, 0);
+    } else if (button.isLit()) {
+      button.off();
+    }
+
+    // 6. LED grid shows the state colour (only pushed when it changes)
+    uint8_t r, gg, b;
+    stateColor(r, gg, b);
+    uint32_t rgb = ((uint32_t)r << 16) | ((uint32_t)gg << 8) | b;
+    if (rgb != lastLedRgb) { led.setAll(r, gg, b); led.show(); lastLedRgb = rgb; }
+
+    // 7. Screen, 5 times a second
+    if (screenTimer.ready(200)) drawScreen();
