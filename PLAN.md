@@ -233,3 +233,16 @@ Goal: a teammate wears the belt, stands still, presses the button, and the **who
 - `.venv` with `atech` 1.0.0a16. **Always `source .venv/bin/activate` first**, or `atech build` can't find PlatformIO.
 - ESP32 compiler downloaded; builds take seconds.
 - Test project: `firmware/hello_board/` (`atech upload firmware/hello_board`, then `python firmware/hello_board/test_board.py`).
+
+## Status end of day 1 (2026-12-04) and plan for tomorrow
+**Working:** board streams over WiFi on the power bank (~50 Hz, 0 lost); trained ankle model (54% of freezes caught at ~21-25 false beats/h, 1 s delay, LOSO); hysteresis stops the beat dropping out mid-freeze; server + dashboard; replay of a real patient freeze through the live pipeline with the beat in the AirPods, board shows SIMULATION (all confirmed by the user).
+
+**Tomorrow, in order:**
+1. **Board on the hotspot:** iPhone Settings → Personal Hotspot screen open, Maximize Compatibility on, replug the board. Mac on "Lukas iPhone" (turn off Auto-Join for the venue WiFi). Server: `uvicorn server.main:app --host 0.0.0.0 --port 8000`.
+2. **Test 3 (most important missing number):** board on the ankle, 3 min of walking / traffic-light stops / turning / sitting; count false beats. Then Test 4 (button: tap, hold 2 s, demo-mode triple tap).
+3. **3D twin (server/dashboard session):** use the real layout from `firmware/stepbeat/project.yaml` (screen 1+2, button 3, speaker 4+5, LED grid 6, sensor 7 on the back, USB-C 10) via the SDK's `atech view` placement code.
+4. **Download the 21-patient ankle dataset on venue WiFi** (board not needed meanwhile), resuming the partial file:
+   `cd data/twente && curl -L -C - -o twente.zip "https://data.4tu.nl/ndownloader/items/40e06061-f441-43b5-9235-006829206509/versions/1"`
+   (CC0, 4TU.ResearchData, Delgado-Terán 2025, doi:10.4121/40e06061-f441-43b5-9235-006829206509.v1; 60 Hz right-ankle acc+gyro, pre-cut 2 s windows, gravity filtered out → needs gravity-free features; train on 31 patients, still report event metrics on Daphnet).
+5. Synthetic augmentation (speed/amplitude/noise), training only; keep only if LOSO improves.
+6. Optional: "Judge view" on the dashboard (big state badge + frequency feed + beat pulse); board speaker backup on by default.
