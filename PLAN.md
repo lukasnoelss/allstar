@@ -143,6 +143,7 @@ Goal: a teammate wears the belt, stands still, presses the button, and the **who
 - [ ] Handle `{"cmd":"alert","value":"countdown"|"sent"|"cancelled"|"none","seconds":N}` → screen, LEDs, button light, chirp.
 - [ ] Screen shows "SIMULATION" whenever the server says the data is simulated (`{"cmd":"mode","value":"live"|"sim"}`).
 - **Check:** on the power bank, no cable, the laptop receives ~100 Hz and the screen/LEDs follow the laptop's commands.
+  - [x] **Passed 2026-12-04** on the power bank, no cable (~50 new readings/s, see above). Commands, screen, LEDs, speaker and all button presses confirmed by the user.
 
 ### Phase 2: The model (ML person, ≈4 h, in parallel with Phase 1)
 - [ ] Load Daphnet (trunk sensor = lower back), drop label 0, mg → g.
@@ -151,6 +152,14 @@ Goal: a teammate wears the belt, stands still, presses the button, and the **who
 - [ ] Extra rules from the board's tilt and gyro (live only; Daphnet has no gyro): **no cue** if tilt jumped (sat down, bent over, fell); flag **turning** (high gyro `gz`) as a high-risk moment and lower the freeze threshold slightly. Measure the effect in the everyday-stop test.
 - [ ] Leave-one-patient-out evaluation: freezes caught, false alarms per hour, detection delay. Results go to `docs/results.md`.
 - **Check:** a results table we can put on a slide.
+- [x] **Pipeline built (2026-12-04):** `ml/data.py` (Daphnet loader), `ml/features.py` (shared live/offline, 21 orientation-free features: |a|, gravity-vertical, horizontal; band powers, freeze index, dominant Hz), `ml/dataset.py` (Daphnet degraded to the board's ~50 Hz / ±2 g), `ml/baseline.py`, `ml/model.py` (gradient boosting + 1-2 s history), `ml/evaluate.py` (LOSO, event metrics with live beat logic), `ml/sweep.py` (operating curves → `docs/results.md`). Python 3.14 works; no rebuild needed.
+- [x] **First honest results** (`docs/results.md`): at ~10 false beats/h the **ankle model catches 35% of freezes (44% of ≥3 s), 5x the freeze-index baseline**, median delay 1.75 s. Trunk is much weaker (14% at ~10/h). Many Daphnet freezes last only 2-7 s, so delay matters.
+- [x] **Decision (2026-12-04): the device is worn on the ANKLE** (detects ~2.5x more freezes than the belt at the same false-beat rate). Consequences:
+  - Hardware: ankle strap for board + sensor; power bank in a pocket/strap on a short cable. Screen and button are less reachable on the ankle: the dashboard + AirPods carry the feedback; for SOS consider a second button later (wrist/belt) or the phone.
+  - All training/live code uses the ankle sensor (`ml/live.py`: `SENSOR = "ankle"`).
+- [x] **`ml/live.py` = the interface for Phase 3**: `LiveDetector.add_batch(t, ax, ay, az)` → decision every 0.25 s with `cue`/`cue_changed`/`score`/`features`; `spectrum()` for the frequency feed; `daphnet_batches()` + `find_freeze_clips()` (142 real walk→freeze→walk clips) for the replay demo. Uses `models/baseline_ankle.json` now (threshold for ~25 false beats/h) and switches automatically to `models/fog_ankle.joblib` once the trained model is exported.
+- [ ] Improve the model: longer history (4-5 s), personal calibration (fine-tune on the first minutes of a patient's own data, evaluated honestly on the rest), tune the beat-start rule.
+- [ ] Pick the live operating point (false beats/h budget) and export `models/fog_<sensor>.joblib`.
 
 ### Phase 3: Server + dashboard (Software person, ≈4 h, in parallel)
 - [ ] `server/main.py`: receives board data, runs the **same** `ml/features.py` + model, smooths (2 positive windows to start a cue, 2 s of walking to stop), sends `cue_on/off` to the board and everything to the dashboard.

@@ -6,6 +6,14 @@ Fixathon hackathon project (24h, Track 2: Atech). Read PLAN.md before doing anyt
 A wearable that detects **freezing of gait** in people with Parkinson's and plays a **rhythmic beat** (in the user's AirPods, with the Atech speaker as fallback) until they walk again.
 
 Atech IMU on a lower-back belt clip → WiFi → laptop runs the detection model → beat plays.
+**Update 2026-12-04: the device is worn on the ANKLE, not the belt** (ankle detects ~2.5x more freezes; see docs/results.md). Train and run on Daphnet's ankle sensor.
+
+## Two Claude sessions work in parallel (2026-12-04)
+- **ML session** owns `ml/`, `models/`, `docs/results.md`, `firmware/`.
+- **Server/dashboard session (Phase 3)** owns `server/` (except `server/board_link.py`, shared: don't change its API), `dashboard/`.
+- **The only interface between them is `ml/live.py`** (`LiveDetector`, `daphnet_batches`, `find_freeze_clips`). The server imports it and never re-implements features or thresholds. Ask the user before changing its API.
+- `PLAN.md` / `CLAUDE.md`: append only, small edits, re-read right before editing (the other session may have changed them).
+- Commit only your own paths (`git add <your paths>`), never `git add -A`; pull/rebase before pushing.
 
 ## Golden rules
 1. **The demo loop must always work.** IMU → detection → beat. Never break the main branch; commit only when the loop still runs.

@@ -1,0 +1,7 @@
+{
+  "sensor": "ankle",
+  "kind": "baseline",
+  "power_min": -4.895962890620827,
+  "fi_threshold": 2.65,
+  "note": "freeze index on |a| (ankle); fi_threshold chosen for ~25 false beats/h on Daphnet (all patients; in-sample for the threshold only)"
+}
