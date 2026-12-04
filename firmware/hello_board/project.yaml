@@ -1,0 +1,14 @@
+name: hello_board
+board: 14port
+# Connection test: the laptop drives the LEDs and speaker over USB (see test_board.py).
+modules:
+  - {id: neopixel, instance: led, port: 1}
+  - {id: speaker,  instance: speaker, ports: [13, 14]}
+feedback: false
+code:
+  setup: |
+    // Boot sign: dim blue grid = firmware is running, waiting for the laptop.
+    led.setAll(0, 0, 80);
+    led.show();
+  loop: |
+    // Nothing here: the laptop sends led_fill / speaker_play_rtttl actions.

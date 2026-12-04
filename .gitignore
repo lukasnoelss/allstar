@@ -1,0 +1,63 @@
+# Stepbeat .gitignore (see CLAUDE.md for the repo layout)
+
+# ── Python ────────────────────────────────────────────────
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+.coverage
+htmlcov/
+
+# ── Secrets (golden rule 7: env vars only, never committed) ──
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Firmware WiFi credentials: commit a secrets.example.h instead
+firmware/**/secrets.h
+firmware/**/wifi_config.h
+
+# ── Data: datasets and recordings stay local ──────────────
+# Daphnet download, everyday-stop recordings (data/negatives/), event log (data/log.csv).
+# Small samples that the team needs can go in data/samples/ and ARE committed.
+data/*
+!data/samples/
+!data/README.md
+*.zip
+
+# ── Models: small final models are committed, scratch is not ──
+models/tmp/
+models/checkpoints/
+*.ckpt
+*.pt.tmp
+
+# ── Firmware: Atech SDK / PlatformIO build output ────────
+.pio/
+.pioenvs/
+.piolibdeps/
+firmware/**/build/
+*.bin
+*.elf
+*.map
+
+# ── Editors and OS ────────────────────────────────────────
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+.idea/
+*.swp
+*~
+
+# ── Logs ──────────────────────────────────────────────────
+*.log
