@@ -38,22 +38,27 @@ Fitted = Callable[[pd.DataFrame], tuple[np.ndarray, np.ndarray]]
 Detector = Callable[[pd.DataFrame], Fitted]
 
 
-def smooth(decisions: np.ndarray, start_windows: int = START_WINDOWS, stop_s: float = STOP_S) -> np.ndarray:
-    """Live cue logic on one continuous segment: 1 while the beat is playing."""
+def smooth(decisions: np.ndarray, start_windows: int = START_WINDOWS, stop_s: float = STOP_S,
+           keep: np.ndarray | None = None) -> np.ndarray:
+    """Live cue logic on one continuous segment: 1 while the beat is playing.
+
+    Starts after `start_windows` positive windows in a row. Hysteresis: once on, a window
+    counts as "still freezing" if `keep` is true (score >= a LOWER keep threshold), so the
+    beat doesn't drop out while the score wobbles around the start threshold. Stops after
+    `stop_s` of windows that are not kept. keep=None -> keep = decisions (no hysteresis).
+    """
     stop_windows = int(round(stop_s / STEP_S))
+    keep = decisions if keep is None else keep
     cue = np.zeros(len(decisions), dtype=np.int8)
     on, run_pos, run_neg = False, 0, 0
-    for i, d in enumerate(decisions):
-        if d:
-            run_pos += 1
-            run_neg = 0
-        else:
-            run_neg += 1
-            run_pos = 0
-        if not on and run_pos >= start_windows:
-            on = True
-        elif on and run_neg >= stop_windows:
-            on = False
+    for i in range(len(decisions)):
+        run_pos = run_pos + 1 if decisions[i] else 0
+        if on:
+            run_neg = 0 if keep[i] else run_neg + 1
+            if run_neg >= stop_windows:
+                on, run_neg = False, 0
+        elif run_pos >= start_windows:
+            on, run_neg = True, 0
         cue[i] = on
     return cue
 
@@ -75,25 +80,29 @@ class EventStats:
     false_beats: int = 0         # beat starts with no freeze in [start, start + GRACE_S]
     nonfreeze_hours: float = 0.0
     beat_nonfreeze_hours: float = 0.0   # beat playing while not freezing
+    dropouts: int = 0            # freeze episodes during which the beat stopped and restarted
 
     def __post_init__(self) -> None:
         self.delays = [] if self.delays is None else self.delays
 
     def add(self, o: "EventStats") -> None:
         for k in ("episodes", "caught", "long_episodes", "long_caught", "already_on", "false_beats",
-                  "nonfreeze_hours", "beat_nonfreeze_hours"):
+                  "nonfreeze_hours", "beat_nonfreeze_hours", "dropouts"):
             setattr(self, k, getattr(self, k) + getattr(o, k))
         self.delays += o.delays
 
 
-def event_stats(w: pd.DataFrame, decisions: np.ndarray, start_windows: int = START_WINDOWS) -> EventStats:
-    """Episode-level stats for windows w (any patients) given raw 0/1 decisions."""
+def event_stats(w: pd.DataFrame, decisions: np.ndarray, start_windows: int = START_WINDOWS,
+                keep: np.ndarray | None = None) -> EventStats:
+    """Episode-level stats for windows w (any patients) given raw 0/1 decisions (+ optional keep)."""
     s = EventStats()
-    w = w.assign(_d=decisions)
+    w = w.assign(_d=decisions, _k=decisions if keep is None else keep)
     for _, seg in w.groupby(["subject", "run", "segment_start_s"], sort=False):
         t = seg["t_end_s"].to_numpy()
         truth = seg["freeze_now"].to_numpy()
-        cue = smooth(seg["_d"].to_numpy(), start_windows=start_windows)
+        cue = smooth(seg["_d"].to_numpy(), start_windows=start_windows, keep=seg["_k"].to_numpy())
+        s.dropouts += sum(1 for a, b in _runs(truth) for x, y in [(a, b)]
+                          if len(_runs(cue[x:y + 1])) > 1) if len(cue) else 0
         s.nonfreeze_hours += (1 - truth).sum() * STEP_S / 3600
         s.beat_nonfreeze_hours += ((1 - truth) & cue).sum() * STEP_S / 3600
         starts = np.array([a for a, _ in _runs(cue)], dtype=int)

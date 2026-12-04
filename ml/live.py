@@ -8,7 +8,7 @@
         for d in det.add_batch(msg["t"], msg["ax"], msg["ay"], msg["az"]):
             d["cue"]          # True while the beat should play (live beat logic)
             d["cue_changed"]  # True on the step the beat starts/stops -> send cue_on/cue_off
-            d["score"], d["threshold"], d["freeze_raw"], d["features"], d["t"]
+            d["score"], d["threshold"], d["keep_threshold"], d["freeze_raw"], d["features"], d["t"]
     det.spectrum()                             # (freqs_hz, power) of |a| over the last 2 s -> dashboard
 
 A decision comes every 0.25 s once 2 s of data are buffered. Preprocessing is exactly
@@ -35,6 +35,11 @@ from ml.features import (FEATURE_NAMES, FS, NFFT, STEP_S, WIN, WIN_S, clip_range
                          resample_uniform)
 
 MODELS = Path(__file__).resolve().parent.parent / "models"
+# Hysteresis (2026-12-04): once the beat is on, it stays on while the score is above a LOWER
+# keep threshold. Model: start 0.885 / keep 0.80 cut beat dropouts mid-freeze 39 -> 15 of 230
+# freezes and false beats 25.8 -> 21.3/h (LOSO, ankle); freezes with a beat playing 63% -> 64%.
+MODEL_KEEP_MARGIN = 0.085      # keep = start threshold - margin (model probability)
+BASELINE_KEEP_FACTOR = 0.8     # keep = 0.8 x freeze-index threshold
 SENSOR = "ankle"          # decided 2026-12-04: the device is worn on the ankle
 BUFFER_S = 6.0
 
@@ -49,19 +54,19 @@ class CueLogic:
         self.run_pos = 0
         self.run_neg = 0
 
-    def step(self, positive: bool) -> tuple[bool, bool]:
-        """Returns (cue_on, changed)."""
-        if positive:
-            self.run_pos += 1
-            self.run_neg = 0
-        else:
-            self.run_neg += 1
-            self.run_pos = 0
+    def step(self, positive: bool, keep: bool | None = None) -> tuple[bool, bool]:
+        """Returns (cue_on, changed). Same rule as ml.evaluate.smooth (incl. hysteresis):
+        start after start_windows positives in a row; once on, `keep` (score >= the lower keep
+        threshold) counts as still freezing; stop after stop_s of not-kept windows."""
+        keep = positive if keep is None else keep
+        self.run_pos = self.run_pos + 1 if positive else 0
         before = self.on
-        if not self.on and self.run_pos >= self.start_windows:
-            self.on = True
-        elif self.on and self.run_neg >= self.stop_windows:
-            self.on = False
+        if self.on:
+            self.run_neg = 0 if keep else self.run_neg + 1
+            if self.run_neg >= self.stop_windows:
+                self.on, self.run_neg = False, 0
+        elif self.run_pos >= self.start_windows:
+            self.on, self.run_neg = True, 0
         return self.on, self.on != before
 
     def reset(self) -> None:
@@ -93,12 +98,14 @@ class LiveDetector:
             self._threshold = float(by_budget[budget]) if budget in by_budget else float(bundle["threshold"])
             self._make_X = bundle["make_X"]          # callable(feature_rows: np.ndarray (n, F)) -> X for the last row
             self._history_rows = int(bundle.get("history_rows", 1))
+            self._keep = self._threshold - MODEL_KEEP_MARGIN
         else:
             cfg = json.loads((MODELS / f"baseline_{sensor}.json").read_text())
             self.kind = "baseline"
             self._power_min = float(cfg["power_min"])
             self._threshold = float(cfg["fi_threshold"])
             self._history_rows = 1
+            self._keep = self._threshold * BASELINE_KEEP_FACTOR
         self.cue = CueLogic()
         self._t: deque[float] = deque()
         self._xyz: deque[tuple[float, float, float]] = deque()
@@ -160,8 +167,9 @@ class LiveDetector:
             X = self._make_X(np.array(self._rows))
             score = float(self._clf.predict_proba(X[-1:])[0, 1])
         raw = score >= self._threshold
-        cue, changed = self.cue.step(raw)
-        return {"t": t_end, "score": score, "threshold": self._threshold, "freeze_raw": bool(raw),
+        cue, changed = self.cue.step(raw, keep=score >= self._keep)
+        return {"t": t_end, "score": score, "threshold": self._threshold, "keep_threshold": self._keep,
+                "freeze_raw": bool(raw),
                 "cue": cue, "cue_changed": changed, "detector": self.kind, "features": feats}
 
     def spectrum(self, max_hz: float = 12.0) -> tuple[np.ndarray, np.ndarray] | None:
