@@ -2,3 +2,6 @@
 atech[ota]==1.0.0a16
 # Laptop <-> board WiFi link (server/board_link.py)
 websockets>=13
+# Server + dashboard (server/main.py)
+fastapi>=0.115
+uvicorn>=0.30

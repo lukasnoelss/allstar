@@ -162,14 +162,14 @@ Goal: a teammate wears the belt, stands still, presses the button, and the **who
 - [ ] Pick the live operating point (false beats/h budget) and export `models/fog_<sensor>.joblib`.
 
 ### Phase 3: Server + dashboard (Software person, ≈4 h, in parallel)
-- [ ] `server/main.py`: receives board data, runs the **same** `ml/features.py` + model, smooths (2 positive windows to start a cue, 2 s of walking to stop), sends `cue_on/off` to the board and everything to the dashboard.
-- [ ] `server/replay.py`: plays a real Daphnet patient freeze through the same pipeline (the freeze demo), labelled "Replay: real patient recording".
+- [x] `server/main.py`: receives board data, runs the **same** `ml/features.py` + model, smooths (2 positive windows to start a cue, 2 s of walking to stop), sends `cue_on/off` to the board and everything to the dashboard.
+- [x] `server/replay.py`: plays a real Daphnet patient freeze through the same pipeline (the freeze demo), labelled "Replay: real patient recording".
 - [ ] `dashboard/`, one page, four panels:
   1. **Live signal**: acceleration magnitude, scrolling.
   2. **Frequency feed**: live spectrum with the walking band (0.5–3 Hz) and freeze band (3–8 Hz) shaded, plus the freeze index over time with the threshold line.
   3. **Decisions**: big state badge (WALKING / FREEZE / CUE), confidence, a log of every decision with time and reason.
   4. **Audio to AirPods**: "Now playing: metronome 100 BPM", a pulsing beat indicator, output device, volume, mute, and a toggle for the board speaker as backup.
-- [ ] "Start" button to unlock audio (browsers block sound until a click).
+- [x] "Start" button to unlock audio (browsers block sound until a click).
 - [ ] **Safety and demo logic in the server:**
   - [ ] Escalation ladder: freeze > 30 s or fall → 15 s countdown → alert; `sos` skips straight to alert; `sos_cancel` or walking again cancels.
   - [ ] Fall detector: impact spike + large tilt change + stillness (uses the board's `tilt` and acceleration).
@@ -177,10 +177,14 @@ Goal: a teammate wears the belt, stands still, presses the button, and the **who
   - [ ] Demo mode toggle (off by default). `demo_freeze` from the button or "Simulate freeze/fall" on the dashboard → inject a real Daphnet clip, `source = sim`, send `mode: sim` to the board, auto-return to live. Simulated events can never send a real push.
   - [ ] Log every alert with source, reason, and whether it was cancelled.
 - [ ] **SDK extras for Phase 3:**
-  - [ ] **Live 3D twin** panel: copy `motherboard-10port.glb`, `orientation-sensor.glb`, `screen.glb`, `speaker.glb`, `led-grid.glb` from `.venv/lib/python3.14/site-packages/atech/view/glb/` into `dashboard/models/`; render with three.js; rotate with live pitch/roll; tint red during a freeze.
-  - [ ] Find the board by name (`atech-xxxxxx.local`, mDNS) instead of a hardcoded IP; show "Board: connected / last packet N ms ago" on the dashboard.
+  - [x] **Live 3D twin** panel: copy `motherboard-10port.glb`, `orientation-sensor.glb`, `screen.glb`, `speaker.glb`, `led-grid.glb` from `.venv/lib/python3.14/site-packages/atech/view/glb/` into `dashboard/models/`; render with three.js; rotate with live pitch/roll; tint red during a freeze.
+  - [x] Find the board by name (`atech-xxxxxx.local`, mDNS) instead of a hardcoded IP; show "Board: connected / last packet N ms ago" on the dashboard.
   - [ ] Server tests without hardware using the SDK's `MockTransport` plus Daphnet replay.
 - **Check:** the replay of a real freeze makes the dashboard go red, the beat plays in the AirPods, and the board lights up.
+- [x] **Built (2026-12-04), tested without hardware** (replay + a fake board speaking the firmware protocol): `server/main.py`, `server/replay.py`, `dashboard/` (signal, frequency feed, decisions log + badge, AirPods metronome with Start button, demo & safety panel, full-screen alert, 3D twin). Board found by name (`ws://atech-58b0d8.local:81`), "last packet N ms ago" in the header.
+  - Replay of patient S uses `LiveDetector(holdout_subject=S)` (model trained without S); the dashboard shows the expert label next to each decision. Demo clips are ones the model catches (it misses many; say so).
+  - Escalation counts a freeze **episode** (beat gaps < 5 s don't reset the clock; "walking again" cancels after 5 s without a beat), because the live beat flickers on/off during long real freezes (STOP_S = 2 s). Escalation time is settable on the dashboard for the demo (default 30 s).
+  - Still to do: check by eye/ear on the real board + AirPods (the Phase 3 check above).
 
 ### Phase 4: Integrate, test, film (everyone, last ≈8 h)
 - [ ] Live on a teammate with the power bank: walking, stopping at a "traffic light", turning, sitting. **No false beats.** Log any that happen and tune.

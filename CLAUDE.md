@@ -62,6 +62,7 @@ docs/       Results, figures, pitch material
 - Server: `uvicorn server.main:app --host 0.0.0.0 --port 8000`
 - Dashboard: open `http://localhost:8000/`
 - Replay Daphnet through the live pipeline (no hardware): `python -m server.replay --subject S01`
+- Server without the board (replay only): `STEPBEAT_NO_BOARD=1 uvicorn server.main:app --port 8000`; replay from the dashboard or `python -m server.replay` (`--list`, `--offline`). Env: `STEPBEAT_BOARD_URL`, `STEPBEAT_NTFY_TOPIC` (caregiver push, live data only), `STEPBEAT_ESCALATE_S` (default 30).
 
 ## Style
 - Small, readable modules; type hints; docstrings on public functions.

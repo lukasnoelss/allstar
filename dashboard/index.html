@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stepbeat: assistive prototype</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+</head>
+<body>
+<header>
+  <div class="brand">Stepbeat <span class="sub">freezing-of-gait cue · assistive prototype, not a medical device</span></div>
+  <div id="sourceBadge" class="source live">Live: board on the body</div>
+  <div id="boardStatus" class="board">Board: …</div>
+</header>
+
+<div id="simBanner" class="sim-banner hidden">
+  <span id="simText">Replay: real patient recording</span>
+  <span id="simProgress"></span>
+  <button id="stopSim" class="btn small">Stop simulation</button>
+</div>
+
+<main>
+  <section class="panel decisions">
+    <h2>Decision</h2>
+    <div class="badge-row">
+      <div id="stateBadge" class="state walking"><span class="icon">●</span><span id="stateText">NO FREEZE</span></div>
+      <div class="kv">
+        <div><span class="k" id="scoreName">Freeze index</span><span class="v" id="scoreVal">–</span></div>
+        <div><span class="k">Threshold</span><span class="v" id="thrVal">–</span></div>
+        <div><span class="k">Detector</span><span class="v" id="detKind">–</span></div>
+        <div id="expertRow" class="hidden"><span class="k">Expert label</span><span class="v" id="expertVal">–</span></div>
+      </div>
+    </div>
+    <div class="log-head">Decisions log <span class="muted">(state changes, cues, alerts; sim rows are marked)</span></div>
+    <ol id="log" class="log"></ol>
+  </section>
+
+  <section class="panel signal">
+    <h2>Live signal <span class="muted">acceleration magnitude |a|, last 10 s</span></h2>
+    <canvas id="signalCanvas"></canvas>
+    <div class="legend"><span class="sw sig"></span>|a| (g) <span class="sw expert"></span>expert-labelled freeze (replay only)</div>
+  </section>
+
+  <section class="panel freq">
+    <h2>Frequency feed <span class="muted">spectrum of |a| over the last 2 s</span></h2>
+    <canvas id="specCanvas"></canvas>
+    <div class="legend"><span class="sw walk"></span>walking band 0.5–3 Hz <span class="sw frz"></span>freeze band 3–8 Hz</div>
+    <h3 id="scoreTitle">Freeze index over time</h3>
+    <canvas id="scoreCanvas"></canvas>
+    <div class="legend"><span class="sw score"></span><span id="scoreLegend">freeze index</span> <span class="sw thr"></span>threshold <span class="sw cueband"></span>beat on</div>
+  </section>
+
+  <section class="panel audio">
+    <h2>Beat to AirPods</h2>
+    <button id="startAudio" class="btn primary big">Start (enable sound)</button>
+    <div id="nowPlaying" class="now-playing idle">
+      <div id="pulse" class="pulse"></div>
+      <div><div id="npText">Beat ready: plays when a freeze is detected</div>
+      <div class="muted" id="outText">Output: this computer's sound output (connect AirPods in macOS sound settings)</div></div>
+    </div>
+    <div class="controls">
+      <label>Tempo <input id="bpm" type="range" min="60" max="140" step="1" value="100"> <span id="bpmVal">100</span> BPM</label>
+      <label>Volume <input id="vol" type="range" min="0" max="1" step="0.05" value="0.8"></label>
+      <label class="check"><input id="mute" type="checkbox"> Mute in browser</label>
+      <label class="check"><input id="speaker" type="checkbox"> Board speaker as backup</label>
+      <button id="pickOut" class="btn small hidden">Choose output device</button>
+      <button id="manualCue" class="btn">Manual beat: off</button>
+    </div>
+  </section>
+
+  <section class="panel safety">
+    <h2>Demo & safety</h2>
+    <div class="controls">
+      <button class="btn primary" data-replay="freeze">Replay real freeze (S03)</button>
+      <button class="btn" data-replay="long_freeze">Replay long freeze (S05)</button>
+      <label>Patient <select id="subject"><option value="">choose…</option></select>
+        <button id="replaySubject" class="btn small">Replay</button></label>
+      <button id="simFall" class="btn">Simulate fall</button>
+      <button id="testSos" class="btn">Test SOS (simulated)</button>
+    </div>
+    <div class="controls">
+      <label class="check"><input id="demoMode" type="checkbox"> Demo mode: board triple tap injects a real patient freeze</label>
+      <label>Escalate after a freeze of <input id="escalate" type="number" min="5" max="120" step="1" value="30"> s</label>
+    </div>
+    <p class="muted small">Freeze &gt; escalation time or fall → 15 s countdown (tap = I'm OK) → alert. Long press = SOS.
+      Simulated data can never send a real alert. Nothing here dials a phone number.</p>
+  </section>
+
+  <section class="panel twin">
+    <h2>3D twin <span class="muted">board pitch/roll from the live sensor</span></h2>
+    <div id="twin"></div>
+    <div class="muted small" id="twinText">waiting for board…</div>
+  </section>
+</main>
+
+<div id="alertOverlay" class="overlay hidden">
+  <div class="overlay-box">
+    <div id="alertSim" class="overlay-sim hidden">SIMULATION: no real alert is sent</div>
+    <h1 id="alertTitle">Need help?</h1>
+    <p id="alertReason"></p>
+    <div id="alertCount" class="count"></div>
+    <p id="alertCall" class="call"></p>
+    <p id="alertPush" class="muted"></p>
+    <div class="overlay-btns">
+      <button id="alertOk" class="btn big">I'm OK (cancel)</button>
+      <button id="alertClear" class="btn big hidden">Resolve alert</button>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="app.js"></script>
+<script type="module" src="twin.js"></script>
+</body>
+</html>
