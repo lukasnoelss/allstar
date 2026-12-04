@@ -19,20 +19,24 @@ import pandas as pd
 from ml.baseline import baseline_detector
 from ml.dataset import CACHE_DIR, load_windows
 from ml.evaluate import loso, sweep
-from ml.model import model_detector
+from ml.model import final_loso_probs, model_detector
 
 DETECTORS = {"baseline": baseline_detector, "model": model_detector}
 
 
 def oof_scores(sensor: str, name: str, rebuild: bool = False) -> tuple[pd.DataFrame, np.ndarray]:
     w = load_windows(sensor).reset_index(drop=True)
-    path = CACHE_DIR / f"oof_{sensor}_{name}.npy"
+    path = CACHE_DIR / f"oof_v2_{sensor}_{name}.npy"
     if path.exists() and not rebuild:
         return w, np.load(path)
     print(f"[sweep] LOSO {name} on {sensor} ...")
-    _, s = loso(w, DETECTORS[name], name, verbose=False)
-    np.save(path, s.oof_scores)
-    return w, s.oof_scores
+    if name == "model":
+        scores = final_loso_probs(w)          # the chosen model (ml/model.py FINAL_*)
+    else:
+        _, s = loso(w, DETECTORS[name], name, verbose=False)
+        scores = s.oof_scores
+    np.save(path, scores)
+    return w, scores
 
 
 RESULTS = Path(__file__).resolve().parent.parent / "docs" / "results.md"

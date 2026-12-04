@@ -64,6 +64,35 @@ def make_classifier() -> HistGradientBoostingClassifier:
     )
 
 
+# ---------- chosen model (2026-12-04, ml/experiments.py variant F) ----------
+# Patient-independent generalisation is the bottleneck: more features / history / 4 s
+# windows / personal normalisation all scored WORSE in LOSO; small regularised trees on
+# the 21 basic 2 s features scored best (ankle: ~38% caught @ ~10 false beats/h, ~54% @ ~25/h).
+FINAL_FEATURES = FEATURE_NAMES
+FINAL_PARAMS = dict(max_depth=3, max_leaf_nodes=8, min_samples_leaf=300, max_iter=150)
+
+
+def make_final_classifier() -> HistGradientBoostingClassifier:
+    return make_classifier().set_params(**FINAL_PARAMS)
+
+
+def identity_X(rows: np.ndarray) -> np.ndarray:
+    """Live feature rows -> model input (the final model uses no history)."""
+    return rows
+
+
+def final_loso_probs(w: pd.DataFrame) -> np.ndarray:
+    """Each window scored by the final model trained without its patient."""
+    X = w[FINAL_FEATURES].to_numpy()
+    y = w["freeze"].to_numpy()
+    subj = w["subject"].to_numpy()
+    p = np.zeros(len(w))
+    for s in np.unique(subj):
+        tr, te = subj != s, subj == s
+        p[te] = make_final_classifier().fit(X[tr], y[tr]).predict_proba(X[te])[:, 1]
+    return p
+
+
 def fit_model(train: pd.DataFrame) -> tuple[HistGradientBoostingClassifier, float]:
     """Fit on train; pick the decision threshold from out-of-fold predictions (by patient)."""
     X = model_matrix(train)

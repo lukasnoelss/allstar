@@ -14,6 +14,7 @@ Atech IMU on a lower-back belt clip → WiFi → laptop runs the detection model
 - **The only interface between them is `ml/live.py`** (`LiveDetector`, `daphnet_batches`, `find_freeze_clips`). The server imports it and never re-implements features or thresholds. Ask the user before changing its API.
 - `PLAN.md` / `CLAUDE.md`: append only, small edits, re-read right before editing (the other session may have changed them).
 - Commit only your own paths (`git add <your paths>`), never `git add -A`; pull/rebase before pushing.
+- **`ml/live.py` additions (ML session, backward compatible):** the trained model `models/fog_ankle.joblib` now exists and `LiveDetector()` loads it automatically. **For REPLAY of Daphnet patient S use `LiveDetector(holdout_subject=S)`**: scored by a model trained without S (golden rule 3). `budget=10|25|50` picks the false-beats-per-hour threshold (default ~25).
 
 ## Golden rules
 1. **The demo loop must always work.** IMU → detection → beat. Never break the main branch; commit only when the loop still runs.

@@ -2,7 +2,8 @@
 
     from ml.live import LiveDetector, daphnet_batches
 
-    det = LiveDetector()                       # loads models/ (baseline now, trained model later)
+    det = LiveDetector()                       # trained model (models/fog_ankle.joblib), else baseline
+    det = LiveDetector(holdout_subject=5)      # REPLAY of Daphnet patient 5: model trained without patient 5
     for msg in board_messages:                 # {"type":"imu","t":[ms],"ax":[g],...} from BoardLink
         for d in det.add_batch(msg["t"], msg["ax"], msg["ay"], msg["az"]):
             d["cue"]          # True while the beat should play (live beat logic)
@@ -24,6 +25,7 @@ from __future__ import annotations
 import json
 from collections import deque
 from collections.abc import Iterator
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -69,15 +71,26 @@ class CueLogic:
 class LiveDetector:
     """Streaming freeze detector: board batches in, a decision every 0.25 s out."""
 
-    def __init__(self, sensor: str = SENSOR, kind: str = "auto") -> None:
+    def __init__(self, sensor: str = SENSOR, kind: str = "auto", holdout_subject: int | None = None,
+                 budget: int | None = None) -> None:
+        """kind: "auto" (model if exported, else baseline) | "model" | "baseline".
+        holdout_subject: for REPLAY of Daphnet patient S, pass S: the model used was trained without S
+        (golden rule 3: never score a patient the model trained on). Live board data: leave None.
+        budget: false beats per hour for the threshold (10, 25 or 50; default = the bundle's, ~25).
+        """
         self.sensor = sensor
+        self.holdout_subject = holdout_subject
         model_path = MODELS / f"fog_{sensor}.joblib"
         if kind == "model" or (kind == "auto" and model_path.exists()):
             import joblib
             bundle = joblib.load(model_path)
             self.kind = "model"
-            self._clf = bundle["classifier"]
-            self._threshold = float(bundle["threshold"])
+            held = bundle.get("held_out_classifiers", {})
+            if holdout_subject is not None and holdout_subject not in held:
+                raise ValueError(f"no held-out model for patient {holdout_subject}; retrain with ml.train")
+            self._clf = held[holdout_subject] if holdout_subject is not None else bundle["classifier"]
+            by_budget = bundle.get("thresholds_by_budget", {})
+            self._threshold = float(by_budget[budget]) if budget in by_budget else float(bundle["threshold"])
             self._make_X = bundle["make_X"]          # callable(feature_rows: np.ndarray (n, F)) -> X for the last row
             self._history_rows = int(bundle.get("history_rows", 1))
         else:
@@ -166,6 +179,12 @@ class LiveDetector:
         return f[keep], spec[keep]
 
 
+@lru_cache(maxsize=1)
+def _daphnet():
+    from ml.data import load_daphnet  # heavy (~5 s), loaded once per process
+    return load_daphnet()
+
+
 def daphnet_batches(subject: int, start_s: float, duration_s: float, run: int | None = None,
                     sensor: str = SENSOR, batch: int = 5, rate_hz: float = 50.0) -> Iterator[dict]:
     """Real Daphnet recording as board-like messages (~50 Hz, batches of 5), for the replay demo.
@@ -173,8 +192,7 @@ def daphnet_batches(subject: int, start_s: float, duration_s: float, run: int | 
     Yields {"type":"imu","seq","t":[ms],"ax","ay","az","label_freeze":[0/1], "source":"replay",
     "subject":S}. t starts at 0 for the clip. The caller paces it in real time (sleep batch/rate_hz).
     """
-    from ml.data import load_daphnet  # heavy import, only for replay
-    df = load_daphnet()
+    df = _daphnet()
     d = df[df["subject"] == subject]
     if run is not None:
         d = d[d["run"] == run]
@@ -198,8 +216,8 @@ def daphnet_batches(subject: int, start_s: float, duration_s: float, run: int | 
 def find_freeze_clips(sensor: str = SENSOR, before_s: float = 10.0, after_s: float = 10.0,
                       min_freeze_s: float = 4.0) -> list[dict]:
     """Candidate demo clips: walking -> real freeze (>= min_freeze_s) -> walking."""
-    from ml.data import load_daphnet, freeze_episodes
-    df = load_daphnet()
+    from ml.data import freeze_episodes
+    df = _daphnet()
     clips = []
     for (s, r), g in df.groupby(["subject", "run"]):
         for a, b in freeze_episodes(g["freeze"].to_numpy(), g["t_s"].to_numpy()):

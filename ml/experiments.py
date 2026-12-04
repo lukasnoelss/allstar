@@ -59,13 +59,43 @@ def build_X(w: pd.DataFrame, base_cols: list[str], ctx_cols: list[str], lags_s: 
     return blocks
 
 
-def loso_probs(w: pd.DataFrame, X: np.ndarray) -> np.ndarray:
+CALIB_S = 300.0   # personal calibration: the wearer's first 5 minutes (no labels used)
+
+
+def personal_normalize(w: pd.DataFrame, X: np.ndarray, calib_s: float = CALIB_S) -> np.ndarray:
+    """Scale each feature by the wearer's own median/IQR from their first calib_s seconds.
+
+    Unsupervised: only the wearer's movement is used, never their freeze labels. Live, this is
+    a calibration walk at setup.
+    """
+    Xn = np.empty_like(X)
+    for s, g in w.groupby("subject", sort=False):
+        idx = g.index.to_numpy()
+        first_run = g["run"].min()
+        g0 = g[g["run"] == first_run]
+        cal = g0.index.to_numpy()[(g0["t_end_s"] - g0["t_end_s"].min()).to_numpy() <= calib_s]
+        med = np.median(X[cal], axis=0)
+        iqr = np.subtract(*np.percentile(X[cal], [75, 25], axis=0))
+        Xn[idx] = (X[idx] - med) / np.where(iqr > 1e-6, iqr, 1.0)
+    return Xn
+
+
+def loso_probs(w: pd.DataFrame, X: np.ndarray, clf_kw: dict | None = None) -> np.ndarray:
     y = w["freeze"].to_numpy()
     subj = w["subject"].to_numpy()
     p = np.zeros(len(w))
     for s in np.unique(subj):
         tr, te = subj != s, subj == s
-        p[te] = make_classifier().fit(X[tr], y[tr]).predict_proba(X[te])[:, 1]
+        if clf_kw and clf_kw.get("lr"):
+            from sklearn.linear_model import LogisticRegression
+            from sklearn.pipeline import make_pipeline
+            from sklearn.preprocessing import StandardScaler
+            clf = make_pipeline(StandardScaler(), LogisticRegression(C=clf_kw.get("C", 1.0), class_weight="balanced", max_iter=2000))
+        else:
+            clf = make_classifier()
+            if clf_kw:
+                clf.set_params(**clf_kw)
+        p[te] = clf.fit(X[tr], y[tr]).predict_proba(X[te])[:, 1]
     return p
 
 
@@ -100,6 +130,18 @@ VARIANTS = {
     "B base 2s + hist 1-2s (current)": dict(base=FEATURE_NAMES, ctx=KEY, lags=(1.0, 2.0), roll=0),
     "C 2s + 4s windows": dict(base=FEATURE_NAMES + LONG_FEATURE_NAMES, ctx=[], lags=(), roll=0),
     "D 2s + 4s + hist 1/2/4s + roll 4s": dict(base=FEATURE_NAMES + LONG_FEATURE_NAMES, ctx=KEY, lags=(1.0, 2.0, 4.0), roll=4.0),
+    "E base 2s + personal norm": dict(base=FEATURE_NAMES, ctx=[], lags=(), roll=0, norm=True),
+    "F base 2s, simple model": dict(base=FEATURE_NAMES, ctx=[], lags=(), roll=0,
+                                    clf=dict(max_depth=3, max_leaf_nodes=8, min_samples_leaf=300, max_iter=150)),
+    "G personal norm + simple model": dict(base=FEATURE_NAMES, ctx=[], lags=(), roll=0, norm=True,
+                                           clf=dict(max_depth=3, max_leaf_nodes=8, min_samples_leaf=300, max_iter=150)),
+    "I base 2s, simpler model": dict(base=FEATURE_NAMES, ctx=[], lags=(), roll=0,
+                                     clf=dict(max_depth=2, max_leaf_nodes=4, min_samples_leaf=500, max_iter=100)),
+    "J base 2s, logistic regression": dict(base=FEATURE_NAMES, ctx=[], lags=(), roll=0, clf=dict(lr=True, C=0.1)),
+    "K 2s + 4s, simple model": dict(base=FEATURE_NAMES + LONG_FEATURE_NAMES, ctx=[], lags=(), roll=0,
+                                    clf=dict(max_depth=3, max_leaf_nodes=8, min_samples_leaf=300, max_iter=150)),
+    "H personal norm + 2s/4s + simple": dict(base=FEATURE_NAMES + LONG_FEATURE_NAMES, ctx=[], lags=(), roll=0, norm=True,
+                                             clf=dict(max_depth=3, max_leaf_nodes=8, min_samples_leaf=300, max_iter=150)),
 }
 
 
@@ -115,7 +157,9 @@ if __name__ == "__main__":
             continue
         t0 = time.time()
         X = build_X(w, v["base"], v["ctx"], v["lags"], v["roll"])
-        p = loso_probs(w, X)
+        if v.get("norm"):
+            X = personal_normalize(w, X)
+        p = loso_probs(w, X, v.get("clf"))
         for k, sw in [(1, 2), (3, 1), (3, 2), (5, 1)]:
             r = score(w, smooth_probs(w, p, k), sw)
             rows.append({"variant": name, "n_feat": X.shape[1], "smooth_k": k, "start_w": sw, **r})
@@ -126,4 +170,5 @@ if __name__ == "__main__":
             "caught@25", "caught>=3s@25", "delay@25", "fb@25"]
     print(f"\n== {a.sensor} ==")
     print(df[cols].round(3).to_string(index=False))
-    df.to_csv(f"data/experiments_{a.sensor}.csv", index=False)
+    tag = "_".join(a.only) if a.only else "all"
+    df.to_csv(f"data/experiments_{a.sensor}_{tag}.csv", index=False)
