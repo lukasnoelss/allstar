@@ -75,3 +75,10 @@ Final model = thigh, team sessions A+B as "not a freeze" (weight 5). LOSO on 10 
 **52% of all freezes, 62% of freezes ≥ 3 s, 71% of freezes ≥ 5 s, 67% of freezes ≥ 10 s**, median 1.25 s from freeze to beat.
 Tried and NOT adopted (all within ±2 points, i.e. noise at 230 freezes): beat starting after 1 or 3 windows,
 keep margins 0.05/0.12, stop after 3 s, bigger trees, more/slower trees, an average of 5 models.
+
+## Live setting switched to EAGER (2026-12-05, team decision)
+
+`models/fog_thigh.joblib` default threshold 0.86 (keep 0.775). As the live system runs (with the keep rule), LOSO on 10 patients:
+**74% of freezes ≥ 5 s, 77% of freezes ≥ 10 s, 68% of freezes ≥ 3 s, a beat plays during 80% of all freezes**,
+59% of freezes get a beat started for them, median 1.25 s from freeze to beat, **~43 false beats per hour of walking**.
+(train.py's quick table without the keep rule said 78% of freezes ≥ 3 s at ~49/h; the numbers above are the live behaviour.)
