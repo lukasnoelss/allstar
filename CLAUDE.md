@@ -7,6 +7,7 @@ A wearable that detects **freezing of gait** in people with Parkinson's and play
 
 Atech IMU on a lower-back belt clip → WiFi → laptop runs the detection model → beat plays.
 **Update 2026-12-04: the device is worn on the ANKLE, not the belt** (ankle detects ~2.5x more freezes; see docs/results.md). Train and run on Daphnet's ankle sensor.
+**Update 2026-12-05: the device goes in the trouser SIDE POCKET** (team decision). Model = Daphnet **thigh** sensor (`models/fog_thigh.joblib`, `ml/live.py` `SENSOR = "thigh"`): at ~25 false beats/h a beat starts for 51% of freezes (playing during 63%), about as good as the ankle and far better than the belt; weaker at ~10/h. Button and screen are within hand reach. Twente data is ankle-only, so it does not train the pocket model.
 
 ## Two Claude sessions work in parallel (2026-12-04)
 - **ML session** owns `ml/`, `models/`, `docs/results.md`, `firmware/`.

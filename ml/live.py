@@ -40,7 +40,7 @@ MODELS = Path(__file__).resolve().parent.parent / "models"
 # freezes and false beats 25.8 -> 21.3/h (LOSO, ankle); freezes with a beat playing 63% -> 64%.
 MODEL_KEEP_MARGIN = 0.085      # keep = start threshold - margin (model probability)
 BASELINE_KEEP_FACTOR = 0.8     # keep = 0.8 x freeze-index threshold
-SENSOR = "ankle"          # decided 2026-12-04: the device is worn on the ankle
+SENSOR = "thigh"          # 2026-12-05: worn in the trouser SIDE POCKET -> Daphnet thigh sensor (was ankle on 12-04)
 BUFFER_S = 6.0
 
 

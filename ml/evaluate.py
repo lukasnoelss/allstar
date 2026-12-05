@@ -39,7 +39,7 @@ Detector = Callable[[pd.DataFrame], Fitted]
 
 
 def smooth(decisions: np.ndarray, start_windows: int = START_WINDOWS, stop_s: float = STOP_S,
-           keep: np.ndarray | None = None) -> np.ndarray:
+           keep: np.ndarray | None = None, allow_start: np.ndarray | None = None) -> np.ndarray:
     """Live cue logic on one continuous segment: 1 while the beat is playing.
 
     Starts after `start_windows` positive windows in a row. Hysteresis: once on, a window
@@ -57,7 +57,7 @@ def smooth(decisions: np.ndarray, start_windows: int = START_WINDOWS, stop_s: fl
             run_neg = 0 if keep[i] else run_neg + 1
             if run_neg >= stop_windows:
                 on, run_neg = False, 0
-        elif run_pos >= start_windows:
+        elif run_pos >= start_windows and (allow_start is None or allow_start[i]):
             on, run_neg = True, 0
         cue[i] = on
     return cue
@@ -93,14 +93,16 @@ class EventStats:
 
 
 def event_stats(w: pd.DataFrame, decisions: np.ndarray, start_windows: int = START_WINDOWS,
-                keep: np.ndarray | None = None) -> EventStats:
-    """Episode-level stats for windows w (any patients) given raw 0/1 decisions (+ optional keep)."""
+                keep: np.ndarray | None = None, allow_start: np.ndarray | None = None) -> EventStats:
+    """Episode-level stats for windows w (any patients) given raw 0/1 decisions (+ optional keep / start gate)."""
     s = EventStats()
-    w = w.assign(_d=decisions, _k=decisions if keep is None else keep)
+    w = w.assign(_d=decisions, _k=decisions if keep is None else keep,
+                 _a=np.ones(len(w), dtype=bool) if allow_start is None else allow_start)
     for _, seg in w.groupby(["subject", "run", "segment_start_s"], sort=False):
         t = seg["t_end_s"].to_numpy()
         truth = seg["freeze_now"].to_numpy()
-        cue = smooth(seg["_d"].to_numpy(), start_windows=start_windows, keep=seg["_k"].to_numpy())
+        cue = smooth(seg["_d"].to_numpy(), start_windows=start_windows, keep=seg["_k"].to_numpy(),
+                     allow_start=seg["_a"].to_numpy())
         s.dropouts += sum(1 for a, b in _runs(truth) for x, y in [(a, b)]
                           if len(_runs(cue[x:y + 1])) > 1) if len(cue) else 0
         s.nonfreeze_hours += (1 - truth).sum() * STEP_S / 3600

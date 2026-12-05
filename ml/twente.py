@@ -21,7 +21,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from ml.features import BP_FEATURE_NAMES, FS, G, WIN, bp_features_from_windows
+from ml.features import (BP_FEATURE_NAMES, FS, G, GYRO_FEATURE_NAMES, WIN, bp_features_from_windows,
+                         gyro_features_from_windows)
 
 DIR = Path(__file__).resolve().parent.parent / "data" / "twente"
 TWENTE_FS = 60.0
@@ -46,9 +47,10 @@ def load_twente_windows(files: list[Path] | None = None) -> pd.DataFrame:
         z = np.load(f, allow_pickle=False)
         X, y, meta = z["xTensor"], z["yTensor"], z["Metadata"]
         acc_g = _resample_windows(X[:, :, :3] / G)
-        F = bp_features_from_windows(acc_g)
+        gyro = _resample_windows(X[:, :, 3:6])
+        F = np.hstack([bp_features_from_windows(acc_g), gyro_features_from_windows(gyro)])
         parts = [m.split(" | ") for m in meta]
-        df = pd.DataFrame(F, columns=BP_FEATURE_NAMES)
+        df = pd.DataFrame(F, columns=BP_FEATURE_NAMES + GYRO_FEATURE_NAMES)
         df.insert(0, "subject", 100 + int(f.name[2:5]))        # 101..121: never collides with Daphnet 1..10
         df.insert(1, "activity", [p[2].split("(")[0] for p in parts])
         df["freeze"] = y.astype(np.int8)

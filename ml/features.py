@@ -190,6 +190,19 @@ def bp_features_from_windows(d: np.ndarray) -> np.ndarray:
     ])
 
 
+GYRO_SCALE = 100.0   # deg/s -> "hectodeg/s" so magnitudes are comparable to acceleration in g
+GYRO_FEATURE_NAMES: list[str] = [f"gy_{n[3:]}" for n in BP_FEATURE_NAMES]
+
+
+def gyro_features_from_windows(g: np.ndarray) -> np.ndarray:
+    """(M, n, 3) band-passed angular velocity in deg/s -> same rotation-invariant features as acc.
+
+    Walking swings the shin strongly at the step rate (0.5-3 Hz); trembling-in-place freezes
+    shake without that swing. Twente and the board both have a gyroscope; Daphnet does not.
+    """
+    return bp_features_from_windows(np.asarray(g, dtype=float) / GYRO_SCALE)
+
+
 def live_features(t_s: np.ndarray, xyz: np.ndarray) -> np.ndarray | None:
     """Features of the most recent 2 s of live board data (irregular ~50 Hz). None if < 2 s."""
     if len(t_s) < 4 or t_s[-1] - t_s[0] < WIN_S:
