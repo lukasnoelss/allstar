@@ -68,3 +68,10 @@ and never trained on** (`python -m ml.live_sessions`).
   an unwanted stop, so a voluntary stop looks similar. Teaching the model voluntary stops removed them
   on unseen movement and also improved freeze detection on patients.
 - Limits: one healthy person, one pocket, one day, ~14 minutes in total. Patient numbers come from patients only.
+
+## Final pocket model: tuning check and freeze length (2026-12-05)
+
+Final model = thigh, team sessions A+B as "not a freeze" (weight 5). LOSO on 10 patients, ~25 false beats/h:
+**52% of all freezes, 62% of freezes ≥ 3 s, 71% of freezes ≥ 5 s, 67% of freezes ≥ 10 s**, median 1.25 s from freeze to beat.
+Tried and NOT adopted (all within ±2 points, i.e. noise at 230 freezes): beat starting after 1 or 3 windows,
+keep margins 0.05/0.12, stop after 3 s, bigger trees, more/slower trees, an average of 5 models.
