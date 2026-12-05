@@ -24,20 +24,43 @@ scene.add(glow);
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
-async function place(url, offset) {
-  const gltf = await loader.loadAsync(url);
-  return { obj: gltf.scene, offset };
+
+// Our real board, laid out by the Atech SDK's own placement code (dashboard/make_twin_scene.py ->
+// models/twin_scene.json): screen 1+2, button 3, speaker 4+5, light grid 6, orientation sensor 7
+// (back face), USB-C 10. Poses are in the board's asset frame (metres, +z up); each GLB is glTF +y up
+// and gets a quarter turn about x, exactly as the SDK's `atech view` page does.
+const ledMaterials = [];
+function atRest(inner) {          // as atech view: hide screen flipbook frames and the lit ring
+  inner.traverse((o) => {
+    if (/^screen_f\d+$/.test(o.name) && o.name !== 'screen_f0') o.visible = false;
+    if (o.name === 'ring_lit') o.visible = false;
+    if (!o.isMesh) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (m && /^led_[0-8]$/.test(m.name || '')) ledMaterials.push(m);   // tinted with the live state
+    }
+  });
 }
-Promise.all([place('models/motherboard-10port.glb'), place('models/orientation-sensor.glb')]).then(([board, sensor]) => {
-  const g = new THREE.Group();
-  g.add(board.obj);
-  // sensor module on top of the board (approximate seat; the twin shows orientation, not layout)
-  const bb = new THREE.Box3().setFromObject(board.obj);
-  sensor.obj.position.set(0, bb.max.y, 0);
-  g.add(sensor.obj);
+async function loadEntry(e) {
+  const gltf = await loader.loadAsync(e.glb);
+  const inner = gltf.scene;
+  inner.traverse((o) => { if (o.isMesh && o.geometry && !o.geometry.attributes.normal) o.geometry.computeVertexNormals(); });
+  atRest(inner);
+  inner.rotation.x = Math.PI / 2;                 // glTF +y up -> asset +z up
+  const node = new THREE.Group();
+  node.position.set(...e.pos);
+  const [w, x, y, z] = e.quat;
+  node.quaternion.set(x, y, z, w);
+  node.add(inner);
+  return node;
+}
+fetch('models/twin_scene.json').then((r) => r.json()).then((sc) => Promise.all(sc.entries.map(loadEntry))).then((nodes) => {
+  const world = new THREE.Group();
+  world.rotation.x = -Math.PI / 2;                // asset +z up -> three.js +y up
+  nodes.forEach((n) => world.add(n));
+  const g = new THREE.Group(); g.add(world);
   const box = new THREE.Box3().setFromObject(g);
   const size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
-  g.position.sub(c);
+  world.position.sub(c);
   const s = 1.4 / Math.max(size.x, size.y, size.z);
   const wrap = new THREE.Group(); wrap.scale.setScalar(s); wrap.add(g);
   pivot.add(wrap);
@@ -69,6 +92,10 @@ function loop() {
   if (!seen) pivot.rotation.y += 0.004;
   const st = badge.classList.contains('cue') ? 0x338ced : badge.classList.contains('freeze') ? 0xeb6263 : 0x0aac23;
   glow.material.color.setHex(st);
+  for (const m of ledMaterials) {                 // the twin's light grid shows the same colour as the real one
+    m.color.setHex(st);
+    if (m.emissive) { m.emissive.setHex(st); m.emissiveIntensity = 0.8; }
+  }
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }

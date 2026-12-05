@@ -1,0 +1,137 @@
+{
+ "board": "10port",
+ "entries": [
+  {
+   "name": "Atech 10-Port Double-Sided Medium Board",
+   "glb": "models/motherboard-10port.glb",
+   "pos": [
+    0,
+    0,
+    0
+   ],
+   "quat": [
+    1,
+    0,
+    0,
+    0
+   ],
+   "kind": "board"
+  },
+  {
+   "name": "Screen",
+   "glb": "models/screen.glb",
+   "pos": [
+    -0.0093,
+    0.01,
+    0.00521
+   ],
+   "quat": [
+    0.707107,
+    0.0,
+    0.0,
+    0.707107
+   ],
+   "ports": [
+    "port_1",
+    "port_2"
+   ],
+   "kind": "module"
+  },
+  {
+   "name": "Button",
+   "glb": "models/button.glb",
+   "pos": [
+    -0.0093,
+    -0.02,
+    0.00521
+   ],
+   "quat": [
+    0.707107,
+    0.0,
+    0.0,
+    0.707107
+   ],
+   "ports": [
+    "port_3"
+   ],
+   "kind": "module"
+  },
+  {
+   "name": "Speaker",
+   "glb": "models/speaker.glb",
+   "pos": [
+    0.0093,
+    0.01,
+    0.00521
+   ],
+   "quat": [
+    0.707107,
+    -0.0,
+    0.0,
+    -0.707107
+   ],
+   "ports": [
+    "port_4",
+    "port_5"
+   ],
+   "kind": "module"
+  },
+  {
+   "name": "Light Grid",
+   "glb": "models/led-grid.glb",
+   "pos": [
+    0.0093,
+    -0.02,
+    0.00521
+   ],
+   "quat": [
+    0.707107,
+    0.0,
+    0.0,
+    -0.707107
+   ],
+   "ports": [
+    "port_6"
+   ],
+   "kind": "module"
+  },
+  {
+   "name": "Orientation Sensor",
+   "glb": "models/orientation-sensor.glb",
+   "pos": [
+    0.00892,
+    0.0196,
+    0.00261
+   ],
+   "quat": [
+    0.0,
+    0.0,
+    1.0,
+    0.0
+   ],
+   "ports": [
+    "port_7"
+   ],
+   "kind": "module"
+  },
+  {
+   "name": "USB-C",
+   "glb": "models/usb-c.glb",
+   "pos": [
+    -0.00892,
+    -0.0196,
+    0.00261
+   ],
+   "quat": [
+    0.0,
+    1.0,
+    0.0,
+    0.0
+   ],
+   "ports": [
+    "port_10"
+   ],
+   "kind": "fixed"
+  }
+ ]
+}
