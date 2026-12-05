@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stepbeat Demo</title>
+<!-- Demo view for the screen recording: one state card, the 3D twin, one chart.
+     Same server feed (/ws/dashboard) and the same beat as index.html. Keys: S sound, 1 replay freeze,
+     2 replay long freeze, Esc stop, H hide/show controls. -->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Source+Sans+3:wght@400;600&family=JetBrains+Mono:wght@500&display=swap">
+<script type="importmap">
+{ "imports": { "three": "./vendor/three/build/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+<style>
+/* One deliberate dark stage (made for video): ink background, one coral accent for the beat,
+   teal for the model/walking, red only for a freeze. */
+:root {
+  --bg: #0d1219; --panel: #141c27; --line: #243142; --ink: #eef2f7; --muted: #8d9bb0;
+  --walk: #3fb6a8; --freeze: #ef5b5b; --beat: #ff8a5c; --expert: #ef5b5b;
+  --display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", sans-serif;
+  --body: "Source Sans 3", "Segoe UI", Arial, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 400 18px/1.45 var(--body); display: grid;
+  grid-template-rows: auto 1fr auto; gap: 18px; padding: 22px max(22px, env(safe-area-inset-right, 0px)) 22px max(22px, env(safe-area-inset-left, 0px)); overflow: hidden; }
+
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.brand { font: 800 30px/1 var(--display); letter-spacing: -0.02em; }
+.brand small { font: 500 13px/1 var(--mono); color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; margin-left: 10px; }
+.source { margin-left: auto; font: 500 14px/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase;
+  padding: 10px 14px; border-radius: 999px; border: 1px solid var(--line); color: var(--walk); }
+.source.replay { color: var(--bg); background: var(--beat); border-color: var(--beat); }
+
+main { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 18px; min-height: 0; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; min-height: 0; }
+
+.state { display: flex; flex-direction: column; justify-content: center; align-items: center; gap: 22px; padding: 28px; text-align: center; position: relative; overflow: hidden; }
+.ring { width: 190px; height: 190px; border-radius: 50%; border: 6px solid var(--walk); display: grid; place-items: center;
+  font: 800 64px/1 var(--display); color: var(--walk); transition: border-color .25s, color .25s, transform .09s ease-out; }
+.big { font: 800 clamp(40px, 5.4vw, 76px)/1 var(--display); letter-spacing: -0.02em; color: var(--walk); transition: color .25s; }
+.sub { font-size: 20px; color: var(--muted); min-height: 1.5em; }
+.state.freeze .ring, .state.freeze .big { color: var(--freeze); border-color: var(--freeze); }
+.state.cue .ring, .state.cue .big { color: var(--beat); border-color: var(--beat); }
+.ring.pulse { transform: scale(1.07); }
+.timing { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.timing div { border: 1px solid var(--line); border-radius: 12px; padding: 10px 16px; min-width: 170px; }
+.timing b { display: block; font: 800 34px/1.05 var(--display); font-variant-numeric: tabular-nums; }
+.timing span { font: 500 12px/1.2 var(--mono); color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase; }
+.timing .delay b { color: var(--beat); }
+
+.right { display: grid; grid-template-rows: minmax(0, 1fr) auto; gap: 18px; min-height: 0; }
+#twin { position: relative; min-height: 0; overflow: hidden; }
+#twin canvas { display: block; }
+#twinText { position: absolute; left: 16px; bottom: 12px; font: 500 13px/1 var(--mono); color: var(--muted); }
+.twin-label { position: absolute; left: 16px; top: 14px; font: 500 12px/1 var(--mono); color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase; }
+#stateBadge { display: none; }   /* read by twin.js for the glow/LED colour */
+
+.chart { padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 8px; }
+.chart h2 { margin: 0; font: 600 15px/1 var(--body); color: var(--muted); }
+#score { width: 100%; height: 150px; display: block; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; font: 500 12px/1 var(--mono); color: var(--muted); }
+.legend i { display: inline-block; width: 18px; height: 8px; border-radius: 3px; margin-right: 6px; vertical-align: 0; }
+
+footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+footer .note { margin-right: auto; }
+.controls { display: flex; gap: 8px; flex-wrap: wrap; }
+.controls.hidden { visibility: hidden; }
+button { font: 600 15px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; cursor: pointer; }
+button.primary { background: var(--beat); color: var(--bg); border-color: var(--beat); }
+button:focus-visible { outline: 2px solid var(--beat); outline-offset: 2px; }
+kbd { font: 500 11px var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; margin-left: 6px; color: var(--muted); }
+@media (max-width: 900px) { body { overflow: auto; } main { grid-template-columns: 1fr; } .right { grid-template-rows: 340px auto; } }
+@media (prefers-reduced-motion: reduce) { .ring { transition: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">Stepbeat <small>assistive prototype</small></div>
+  <div id="source" class="source">Live · board in the pocket</div>
+</header>
+
+<main>
+  <section id="state" class="card state walking">
+    <div id="ring" class="ring">✓</div>
+    <div id="big" class="big">WALKING</div>
+    <div id="sub" class="sub">Watching the leg 50 times a second</div>
+    <div id="timing" class="timing" hidden>
+      <div><span>Freeze began</span><b id="tFreeze">–</b></div>
+      <div class="delay"><span>Beat started</span><b id="tDelay">–</b></div>
+    </div>
+  </section>
+
+  <section class="right">
+    <div id="twin" class="card"><span class="twin-label">Our board · live orientation</span><span id="twinText">waiting for board…</span></div>
+    <div class="card chart">
+      <h2>Freeze score from the AI model</h2>
+      <canvas id="score"></canvas>
+      <div class="legend">
+        <span><i style="background:var(--walk)"></i>model score</span>
+        <span><i style="background:var(--ink);height:2px"></i>threshold</span>
+        <span><i style="background:var(--beat);opacity:.35"></i>beat playing</span>
+        <span id="legendExpert" hidden><i style="background:var(--expert)"></i>doctor-labelled freeze</span>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div id="stateBadge" class="state walking"></div>
+
+<footer>
+  <span id="note" class="note">Not a medical device.</span>
+  <div id="controls" class="controls">
+    <button id="sound" class="primary">Start sound<kbd>S</kbd></button>
+    <button data-replay="freeze">Replay real freeze<kbd>1</kbd></button>
+    <button data-replay="long_freeze">Replay long freeze<kbd>2</kbd></button>
+    <button id="stop">Stop<kbd>Esc</kbd></button>
+    <button id="hide">Hide controls<kbd>H</kbd></button>
+  </div>
+</footer>
+
+<script type="module" src="twin.js"></script>
+<script>
+const $ = (id) => document.getElementById(id);
+const S = { ws: null, bpm: 100, cue: false, src: { source: 'live' }, scores: [], freezeT: null, beatT: null, simStart: 0 };
+const N = 120;   // 30 s of decisions (4 per second)
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/dashboard`);
+  S.ws = ws;
+  ws.onmessage = (e) => handle(JSON.parse(e.data));
+  ws.onclose = () => setTimeout(connect, 1500);
+}
+const send = (m) => S.ws && S.ws.readyState === 1 && S.ws.send(JSON.stringify(m));
+
+function handle(m) {
+  if (m.type === 'hello') { setSource(m.source); setCue(m.cue, m.bpm); setState(m.state); }
+  else if (m.type === 'source') setSource(m);
+  else if (m.type === 'state') setState(m.value);
+  else if (m.type === 'cue') setCue(m.on, m.bpm);
+  else if (m.type === 'decision') onDecision(m);
+  else if (m.type === 'twin') window.dispatchEvent(new CustomEvent('twin', { detail: m }));
+}
+
+function setSource(s) {
+  S.src = s; S.scores = []; S.freezeT = null; S.beatT = null;
+  const replay = s.source === 'replay';
+  const el = $('source');
+  el.className = 'source' + (replay ? ' replay' : '');
+  el.textContent = replay
+    ? `Replay · real patient recording · patient ${s.subject} · model never saw this patient`
+    : 'Live · board in the pocket';
+  $('legendExpert').hidden = !replay;
+  $('timing').hidden = !replay;
+  $('tFreeze').textContent = '–'; $('tDelay').textContent = '–';
+  $('note').textContent = replay
+    ? 'Real freeze recorded in the Daphnet study (Bächlin et al. 2010), played through our live system. Not a medical device.'
+    : 'Not a medical device.';
+  S.simStart = performance.now();
+}
+
+function setState(v) {
+  const card = $('state'), badge = $('stateBadge');
+  const cls = S.cue ? 'cue' : (v === 'freeze' ? 'freeze' : 'walking');
+  card.className = 'card state ' + cls;
+  badge.className = 'state ' + cls;
+  $('ring').textContent = { walking: '✓', freeze: '!', cue: '♪' }[cls];
+  $('big').textContent = { walking: 'WALKING', freeze: 'FREEZE DETECTED', cue: 'BEAT ON' }[cls];
+  $('sub').textContent = {
+    walking: 'Watching the leg 50 times a second',
+    freeze: 'The model sees a freeze starting',
+    cue: `Metronome ${S.bpm} BPM in the AirPods until walking resumes`,
+  }[cls];
+}
+
+function onDecision(d) {
+  const t = (performance.now() - S.simStart) / 1000;
+  S.scores.push({ s: d.score ?? 0, thr: d.threshold, cue: d.cue, ex: d.expert });
+  if (S.scores.length > N) S.scores.shift();
+  if (S.src.source === 'replay') {
+    if (d.expert && S.freezeT === null) { S.freezeT = t; $('tFreeze').textContent = `${t.toFixed(1)} s`; }
+    if (d.cue && S.beatT === null && S.freezeT !== null) {
+      S.beatT = t; $('tDelay').textContent = `+${Math.max(0, t - S.freezeT).toFixed(1)} s`;
+    }
+  }
+}
+
+// ---------- chart ----------
+const cv = $('score'), ctx = cv.getContext('2d');
+const col = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function draw() {
+  const dpr = window.devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = h * dpr; }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h);
+  const pts = S.scores, dx = w / (N - 1), y = (v) => h - 14 - v * (h - 24);
+  pts.forEach((p, i) => {
+    const x = (N - pts.length + i) * dx;
+    if (p.cue) { ctx.fillStyle = col('--beat'); ctx.globalAlpha = 0.22; ctx.fillRect(x - dx / 2, 0, dx + 0.5, h - 12); }
+    if (p.ex) { ctx.fillStyle = col('--expert'); ctx.globalAlpha = 0.9; ctx.fillRect(x - dx / 2, h - 8, dx + 0.5, 8); }
+  });
+  ctx.globalAlpha = 1;
+  const thr = pts.length ? pts[pts.length - 1].thr : null;
+  if (thr != null) {
+    ctx.strokeStyle = col('--ink'); ctx.setLineDash([6, 5]); ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(0, y(thr)); ctx.lineTo(w, y(thr)); ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.strokeStyle = col('--walk'); ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.beginPath();
+  pts.forEach((p, i) => { const x = (N - pts.length + i) * dx; i ? ctx.lineTo(x, y(p.s)) : ctx.moveTo(x, y(p.s)); });
+  ctx.stroke();
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+// ---------- beat (Web Audio metronome, same sound as the dashboard) ----------
+const A = { ctx: null, gain: null, next: 0, timer: null, n: 0 };
+async function enableSound() {
+  if (!A.ctx) { A.ctx = new AudioContext({ latencyHint: 'interactive' }); A.gain = A.ctx.createGain(); A.gain.gain.value = 0.8; A.gain.connect(A.ctx.destination); }
+  await A.ctx.resume();
+  $('sound').textContent = 'Sound on ✓'; $('sound').classList.remove('primary');
+  if (S.cue) startBeat();
+}
+function click(when, accent) {
+  const o = A.ctx.createOscillator(), g = A.ctx.createGain();
+  o.type = 'triangle'; o.frequency.value = accent ? 1320 : 990;
+  g.gain.setValueAtTime(0.0001, when); g.gain.exponentialRampToValueAtTime(1, when + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, when + 0.06);
+  o.connect(g).connect(A.gain); o.start(when); o.stop(when + 0.08);
+  setTimeout(() => { $('ring').classList.add('pulse'); setTimeout(() => $('ring').classList.remove('pulse'), 90); }, Math.max(0, (when - A.ctx.currentTime) * 1000));
+}
+function startBeat() {
+  if (!A.ctx || A.timer) return;
+  A.n = 0; A.next = A.ctx.currentTime + 0.05;
+  A.timer = setInterval(() => { while (A.next < A.ctx.currentTime + 0.12) { click(A.next, A.n++ % 4 === 0); A.next += 60 / S.bpm; } }, 25);
+}
+function stopBeat() { clearInterval(A.timer); A.timer = null; }
+function setCue(on, bpm) {
+  S.cue = !!on; if (bpm) S.bpm = bpm;
+  on ? startBeat() : stopBeat();
+  setState(S.cue ? 'cue' : $('state').classList.contains('freeze') ? 'freeze' : 'walking');
+}
+
+// ---------- controls ----------
+$('sound').onclick = enableSound;
+document.querySelectorAll('[data-replay]').forEach((b) => b.onclick = () => send({ cmd: 'replay', kind: b.dataset.replay }));
+$('stop').onclick = () => send({ cmd: 'stop_sim' });
+$('hide').onclick = () => $('controls').classList.toggle('hidden');
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 's' || e.key === 'S') enableSound();
+  else if (e.key === '1') send({ cmd: 'replay', kind: 'freeze' });
+  else if (e.key === '2') send({ cmd: 'replay', kind: 'long_freeze' });
+  else if (e.key === 'Escape') send({ cmd: 'stop_sim' });
+  else if (e.key === 'h' || e.key === 'H') $('controls').classList.toggle('hidden');
+});
+connect();
+</script>
+</body>
+</html>
