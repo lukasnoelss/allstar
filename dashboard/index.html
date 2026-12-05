@@ -34,6 +34,8 @@
         <div id="expertRow" class="hidden"><span class="k">Expert label</span><span class="v" id="expertVal">–</span></div>
       </div>
     </div>
+    <div id="pauseNote" class="pause-note hidden">Beat stopped by wearer, paused <span id="pauseLeft">6</span> s
+      <span class="muted">(saved as a false alarm)</span></div>
     <div class="log-head">Decisions log <span class="muted">(state changes, cues, alerts; sim rows are marked)</span></div>
     <ol id="log" class="log"></ol>
   </section>
@@ -80,12 +82,15 @@
         <button id="replaySubject" class="btn small">Replay</button></label>
       <button id="simFall" class="btn">Simulate fall</button>
       <button id="testSos" class="btn">Test SOS (simulated)</button>
+      <button id="wearerTap" class="btn" title="Same as one tap on the board button">Wearer tap</button>
     </div>
     <div class="controls">
       <label class="check"><input id="demoMode" type="checkbox"> Demo mode: board triple tap injects a real patient freeze</label>
       <label>Escalate after a freeze of <input id="escalate" type="number" min="5" max="120" step="1" value="30"> s</label>
+      <label>Tap during a beat pauses auto cues for <input id="pauseS" type="number" min="2" max="120" step="1" value="6"> s</label>
     </div>
-    <p class="muted small">Freeze &gt; escalation time or fall → 15 s countdown (tap = I'm OK) → alert. Long press = SOS.
+    <p class="muted small">Tap during an automatic beat = "no freeze": beat stops, auto cues pause, saved as a false alarm.
+      Freeze &gt; escalation time or fall → 15 s countdown (tap = I'm OK) → alert. Long press = SOS.
       Simulated data can never send a real alert. Nothing here dials a phone number.</p>
   </section>
 

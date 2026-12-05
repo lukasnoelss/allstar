@@ -27,15 +27,18 @@ from typing import Any
 
 from ml.live import LiveDetector, daphnet_batches, find_freeze_clips
 
-# Demo clips: real walk -> freeze -> walk episodes from find_freeze_clips(). Chosen by running
-# every clip through the held-out model (LiveDetector(holdout_subject=S), never trained on S):
-# these are clips it catches; it misses many others. Typical performance is in docs/results.md,
-# so say "a clip the detector catches" when presenting, not "how it always works".
+# Demo clips: from docs/demo_clips.md (ML session, 2026-12-05, side-pocket / thigh sensor).
+# Real walk -> freeze -> walk episodes, scored by LiveDetector(holdout_subject=S) (never trained
+# on S): caught quickly, no false beat before the freeze. 70/106 freezes >= 6 s are caught overall;
+# the results slide shows the overall numbers (docs/results.md), not these clips.
+# Each clip: 10 s walking, the freeze, 10 s after (duration = freeze + 20 s).
 DEMO_CLIPS: dict[str, dict[str, Any]] = {
-    "freeze": {"subject": 3, "run": 1, "start_s": 1261.5, "freeze_start_s": 1271.5,
-               "freeze_s": 20.7, "duration_s": 40.7},
-    "long_freeze": {"subject": 5, "run": 2, "start_s": 527.89, "freeze_start_s": 537.89,
-                    "freeze_s": 28.6, "duration_s": 48.6},
+    "freeze": {"subject": 3, "run": 1, "start_s": 880.98, "freeze_start_s": 890.98,
+               "freeze_s": 8.1, "duration_s": 28.1},
+    # Not S09 @865.61 from the doc: its beat drops out after 2.75 s. S03 @1261.5 keeps the beat
+    # on for 19 of 20.7 s (start 1.75 s after onset) -> shows the countdown with escalate < ~18 s.
+    "long_freeze": {"subject": 3, "run": 1, "start_s": 1261.5, "freeze_start_s": 1271.5,
+                    "freeze_s": 20.7, "duration_s": 40.7},
 }
 CAUGHT_NOTE = "a clip the detector catches; it misses many others (typical results: docs/results.md)"
 

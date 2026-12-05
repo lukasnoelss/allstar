@@ -14,7 +14,10 @@
   if STEPBEAT_NTFY_TOPIC is set. Simulated data always ends in the mock.
 
 Env vars: STEPBEAT_BOARD_URL, STEPBEAT_NO_BOARD=1 (replay only), STEPBEAT_NTFY_TOPIC,
-STEPBEAT_ESCALATE_S (default 30).
+STEPBEAT_ESCALATE_S (default 30), STEPBEAT_PAUSE_S (default 6).
+
+Button tap while an automatic beat plays = "no freeze": the beat stops, automatic cues pause
+for PAUSE_S, and the moment is saved to data/feedback.jsonl as a false-alarm label.
 """
 
 from __future__ import annotations
@@ -43,11 +46,13 @@ from server.replay import (CAUGHT_NOTE, DEMO_CLIPS, all_clips, clip_label, held_
 ROOT = Path(__file__).resolve().parent.parent
 DASHBOARD = ROOT / "dashboard"
 ALERT_LOG = ROOT / "data" / "alerts.jsonl"
+FEEDBACK_LOG = ROOT / "data" / "feedback.jsonl"   # wearer stopped the beat = false-alarm label
 
 BOARD_URL = os.environ.get("STEPBEAT_BOARD_URL", DEFAULT_URL)
 NO_BOARD = os.environ.get("STEPBEAT_NO_BOARD") == "1"
 NTFY_TOPIC = os.environ.get("STEPBEAT_NTFY_TOPIC", "")
 ESCALATE_S = float(os.environ.get("STEPBEAT_ESCALATE_S", "30"))
+PAUSE_S = float(os.environ.get("STEPBEAT_PAUSE_S", "6"))   # tap during an automatic beat pauses auto cues
 COUNTDOWN_S = 15
 EPISODE_GAP_S = 5.0        # beat off for less than this = same freeze episode (the beat flickers)
 DEFAULT_BPM = 100
@@ -134,6 +139,8 @@ class Hub:
         self.bpm = DEFAULT_BPM
         self.speaker = False
         self.escalate_s = ESCALATE_S
+        self.pause_s = PAUSE_S
+        self.paused_until: float | None = None   # automatic cues paused by the wearer until
         # cue / state
         self.det_cue = False
         self.manual_cue = False
@@ -195,7 +202,8 @@ class Hub:
     def snapshot(self) -> dict[str, Any]:
         return {"type": "hello", "source": self.source_info(), "detector": self.detector.kind,
                 "threshold": _num(self.detector.threshold), "demo_mode": self.demo_mode, "bpm": self.bpm,
-                "speaker": self.speaker, "escalate_s": self.escalate_s, "countdown_s": COUNTDOWN_S,
+                "speaker": self.speaker, "escalate_s": self.escalate_s, "pause_s": self.pause_s,
+                "pause_left": self.pause_left(), "countdown_s": COUNTDOWN_S,
                 "cue": self.cue_out, "manual_cue": self.manual_cue, "state": self.board_state,
                 "alert": self.alert, "log": list(self.log), "push_configured": bool(NTFY_TOPIC),
                 "mock_call": MOCK_CALL, "demo_clips": DEMO_CLIPS, "status": self.status()}
@@ -224,9 +232,14 @@ class Hub:
             await self.start_countdown("fall detected", "live")
         await self.process(msg, mags)
 
-    async def on_board_event(self, event: str) -> None:
-        await self.note("button", f"Board button: {event}")
+    async def on_board_event(self, event: str, origin: str = "board") -> None:
+        await self.note("button", f"{'Board button' if origin == 'board' else 'Dashboard test tap'}: {event}")
         if event in ("manual_cue", "manual_cue_off"):
+            # A tap means (in this order): stop an automatic beat (false alarm), end a simulation,
+            # or toggle the manual beat. (A tap during the SOS countdown arrives as sos_cancel.)
+            if self.det_cue and self.cue_out and not self.paused():
+                await self.wearer_stop()
+                return
             if self.source == "replay":
                 await self.stop_sim("wearer tapped the button")
                 return
@@ -242,6 +255,48 @@ class Hub:
                 await self.start_sim(dict(DEMO_CLIPS["freeze"]), "button triple tap")
             else:
                 await self.note("button", "Triple tap ignored: demo mode is off")
+
+    def paused(self) -> bool:
+        return self.paused_until is not None and time.monotonic() < self.paused_until
+
+    def pause_left(self) -> float:
+        return max(0.0, round(self.paused_until - time.monotonic(), 1)) if self.paused() else 0.0
+
+    async def wearer_stop(self) -> None:
+        """Wearer tapped while an automatic beat played: stop it, pause auto cues, save as false alarm."""
+        now = time.monotonic()
+        beat_s = round(now - self.cue_since, 1) if self.cue_since is not None else None
+        self.paused_until = now + self.pause_s
+        self.manual_cue = False
+        self.cue_since = self.cue_off_since = None          # no escalation from a beat the wearer stopped
+        await self.update_cue()
+        await self.set_state("walking")
+        await self.note("feedback", f"Wearer stopped the beat (marked as false alarm); automatic cues "
+                                    f"paused {self.pause_s:.0f} s")
+        await self.broadcast({"type": "pause", "on": True, "seconds": self.pause_s, "left": self.pause_left()})
+        d = self.last_decision or {}
+        row = {"time": datetime.now().isoformat(timespec="seconds"), "event": "wearer_stopped_beat",
+               "label": "false_alarm", "source": self.source_tag(), "detector": self.detector.kind,
+               "sensor": self.detector.sensor, "score": d.get("score"), "threshold": d.get("threshold"),
+               "expert": d.get("expert"), "beat_s": beat_s, "pause_s": self.pause_s}
+        if self.source == "replay" and self.clip:
+            row.update(subject=self.clip["subject"], run=self.clip.get("run"), clip_t=d.get("t"))
+        try:
+            FEEDBACK_LOG.parent.mkdir(exist_ok=True)
+            with FEEDBACK_LOG.open("a") as f:
+                f.write(json.dumps(row) + "\n")
+        except OSError:
+            pass
+
+    async def end_pause(self, why: str) -> None:
+        if self.paused_until is None:
+            return
+        self.paused_until = None
+        await self.broadcast({"type": "pause", "on": False})
+        await self.note("cue", f"Automatic cues resumed ({why})")
+        if self.det_cue:
+            self.cue_since = time.monotonic()               # still freezing: new episode, beat back on
+        await self.update_cue()
 
     async def process(self, msg: dict[str, Any], mags: list[float] | None = None) -> None:
         """One batch (board or replay) through the detector."""
@@ -286,7 +341,9 @@ class Hub:
                 await self.note("detect", f"Freeze-like window: score {score} >= {d['threshold']:.2f}{exp}")
         if d["cue_changed"]:
             self.det_cue = d["cue"]
-            if d["cue"]:
+            if d["cue"] and self.paused():
+                await self.note("cue", f"Freeze detected but automatic cues are paused by the wearer{exp}")
+            elif d["cue"]:
                 if self.cue_since is None:
                     self.cue_since = time.monotonic()           # new episode (else: same one continues)
                 self.cue_off_since = None
@@ -295,7 +352,10 @@ class Hub:
                 self.cue_off_since = time.monotonic()
                 await self.note("cue", f"Beat OFF: no freeze-like windows for 2 s{exp}")
             await self.update_cue()
-        await self.set_state("cue" if self.cue_out else "freeze" if d["freeze_raw"] else "walking")
+        if self.paused() and not self.cue_out:
+            await self.set_state("walking")                  # wearer said "no freeze": keep the board calm
+        else:
+            await self.set_state("cue" if self.cue_out else "freeze" if d["freeze_raw"] else "walking")
 
     async def set_state(self, state: str) -> None:
         if state != self.board_state:
@@ -304,7 +364,7 @@ class Hub:
             await self.broadcast({"type": "state", "value": state})
 
     async def update_cue(self) -> None:
-        want = self.det_cue or self.manual_cue
+        want = (self.det_cue and not self.paused()) or self.manual_cue
         if want == self.cue_out:
             return
         self.cue_out = want
@@ -326,6 +386,9 @@ class Hub:
         self.det_cue = False
         self.cue_since = self.cue_off_since = None
         self.last_decision = None
+        if self.paused_until is not None:
+            self.paused_until = None
+            await self.broadcast({"type": "pause", "on": False})
         await self.update_cue()
         await self.board({"cmd": "mode", "value": "sim"})
         # Golden rule 3: replaying patient S uses a model trained WITHOUT patient S.
@@ -364,6 +427,9 @@ class Hub:
         self.det_cue = False
         self.cue_since = self.cue_off_since = None
         self.last_decision = None
+        if self.paused_until is not None:
+            self.paused_until = None
+            await self.broadcast({"type": "pause", "on": False})
         await self.update_cue()
         await self.set_state("cue" if self.cue_out else "walking")
         if self.alert["state"] == "countdown" and self.alert.get("source") == "sim":
@@ -479,6 +545,8 @@ class Hub:
         while True:
             await asyncio.sleep(0.5)
             now = time.monotonic()
+            if self.paused_until is not None and now >= self.paused_until:
+                await self.end_pause(f"{self.pause_s:.0f} s pause over")
             if self.cue_off_since is not None and now - self.cue_off_since > EPISODE_GAP_S:
                 self.cue_since = self.cue_off_since = None              # freeze episode over
                 if self.alert["state"] == "countdown" and self.alert.get("reason", "").startswith("freeze"):
@@ -542,6 +610,12 @@ class Hub:
             self.escalate_s = float(min(120, max(5, float(msg.get("value", ESCALATE_S)))))
             await self.note("demo", f"Escalate after a freeze of {self.escalate_s:.0f} s")
             await self.broadcast({"type": "settings", "escalate_s": self.escalate_s})
+        elif cmd == "pause_s":
+            self.pause_s = float(min(120, max(2, float(msg.get("value", PAUSE_S)))))
+            await self.note("demo", f"Wearer tap pauses automatic cues for {self.pause_s:.0f} s")
+            await self.broadcast({"type": "settings", "pause_s": self.pause_s})
+        elif cmd == "wearer_tap":
+            await self.on_board_event("manual_cue", origin="dashboard")
         elif cmd == "manual_cue":
             self.manual_cue = bool(msg.get("on"))
             await self.note("cue", f"Manual beat {'ON' if self.manual_cue else 'OFF'} (dashboard)")

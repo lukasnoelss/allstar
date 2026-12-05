@@ -29,7 +29,7 @@ function handle(m) {
       S.threshold = m.threshold; S.detector = m.detector; S.mockCall = m.mock_call;
       $('log').innerHTML = ''; m.log.forEach(addLog);
       applySettings(m); setSource(m.source); setState(m.state); setCue(m.cue, m.bpm, m.manual_cue);
-      setAlert(m.alert); setStatus(m.status);
+      setAlert(m.alert); setStatus(m.status); setPause(m.pause_left > 0, m.pause_left);
       $('detKind').textContent = m.detector; setScoreNames();
       for (const [kind, c] of Object.entries(m.demo_clips || {})) {
         const b = document.querySelector(`[data-replay="${kind}"]`);
@@ -49,6 +49,7 @@ function handle(m) {
     case 'alert': setAlert(m); break;
     case 'status': setStatus(m); break;
     case 'settings': applySettings(m); break;
+    case 'pause': setPause(m.on, m.left ?? m.seconds); break;
     case 'twin': window.dispatchEvent(new CustomEvent('twin', { detail: m })); break;
   }
 }
@@ -125,6 +126,14 @@ function applySettings(m) {
   if (m.demo_mode != null) $('demoMode').checked = m.demo_mode;
   if (m.speaker != null) $('speaker').checked = m.speaker;
   if (m.escalate_s != null) $('escalate').value = Math.round(m.escalate_s);
+  if (m.pause_s != null) $('pauseS').value = Math.round(m.pause_s);
+}
+
+// ---------------- wearer pause ----------------
+function setPause(on, left) {
+  S.pauseEnd = on ? performance.now() + (left || 0) * 1000 : null;
+  $('pauseNote').classList.toggle('hidden', !on);
+  if (on) $('npText').textContent = 'Beat stopped by wearer: automatic cues paused';
 }
 
 // ---------------- alert overlay ----------------
@@ -168,6 +177,8 @@ $('speaker').onchange = (e) => send({ cmd: 'speaker', on: e.target.checked });
 $('escalate').onchange = (e) => send({ cmd: 'escalate_s', value: Number(e.target.value) });
 $('bpm').oninput = (e) => { $('bpmVal').textContent = e.target.value; };
 $('bpm').onchange = (e) => send({ cmd: 'bpm', value: Number(e.target.value) });
+$('wearerTap').onclick = () => send({ cmd: 'wearer_tap' });
+$('pauseS').onchange = (e) => send({ cmd: 'pause_s', value: Number(e.target.value) });
 $('manualCue').onclick = () => send({ cmd: 'manual_cue', on: !S.manual });
 
 fetch('/api/clips').then((r) => r.json()).then((clips) => {
@@ -375,6 +386,7 @@ function frame() {
     const el = (performance.now() - S.simStart) / 1000;
     $('simProgress').textContent = `${Math.min(el, S.source.duration_s).toFixed(0)} / ${Math.round(S.source.duration_s)} s`;
   }
+  if (S.pauseEnd) $('pauseLeft').textContent = Math.max(0, Math.ceil((S.pauseEnd - performance.now()) / 1000));
   if (S.alert.state === 'countdown' && S.alert.seconds_left != null) $('alertCount').textContent = S.alert.seconds_left;
   requestAnimationFrame(frame);
 }
