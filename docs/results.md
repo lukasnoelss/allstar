@@ -47,3 +47,24 @@ Leave-one-patient-out over all 15 patients (`python -m ml.combo`).
 - Everyday sitting/standing/walking almost never triggers the detector on unseen patients (< 1% of windows).
 - Real-life (semi-free living) freezes are much harder than Daphnet's lab freezes: say so in the pitch.
 - 5 extra patients from a different setting did not improve Daphnet results; 16 more patients not yet tested.
+
+## Pocket (thigh) + team everyday-movement sessions (2026-12-05)
+
+Device moved to the **trouser side pocket** → model trained on Daphnet's **thigh** sensor.
+Team sessions = voice-guided 6.8-minute everyday movement by a healthy team member with the board
+in the side pocket (`python -m ml.record_session`): sitting, standing, walking, walk-stop-walk,
+turning, stairs, dancing, weight shifting. Nobody freezes, so every beat is a false beat.
+Session A was added to training as "not a freeze" (weight 5); **session B was recorded afterwards
+and never trained on** (`python -m ml.live_sessions`).
+
+| | old thigh model | thigh model + session A |
+|---|---|---|
+| **Session B (unseen)**: false beats in 6.8 min, default threshold | 8 (≈71/h; 6 in walk-stop-walk) | **0** |
+| Session B: false beats, strict threshold (~10/h on patients) | 2 | **0** |
+| Patients (LOSO): beat starts for freezes, ~25 false beats/h | 51% | **57%** (67% of freezes ≥ 3 s) |
+| Patients (LOSO): beat starts for freezes, ~10 false beats/h | 18% | 25% |
+
+- Before training on session A, all false beats were voluntary stops ("traffic light"): a freeze is
+  an unwanted stop, so a voluntary stop looks similar. Teaching the model voluntary stops removed them
+  on unseen movement and also improved freeze detection on patients.
+- Limits: one healthy person, one pocket, one day, ~14 minutes in total. Patient numbers come from patients only.
