@@ -72,6 +72,8 @@ footer .note { margin-right: auto; }
 button { font: 600 15px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; cursor: pointer; }
 button.primary { background: var(--beat); color: var(--bg); border-color: var(--beat); }
 button:focus-visible { outline: 2px solid var(--beat); outline-offset: 2px; }
+select { font: 600 15px/1 var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; max-width: 100%; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 kbd { font: 500 11px var(--mono); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; margin-left: 6px; color: var(--muted); }
 @media (max-width: 900px) { body { overflow: auto; } main { grid-template-columns: 1fr; } .right { grid-template-rows: 340px auto; } }
 @media (prefers-reduced-motion: reduce) { .ring { transition: none; } }
@@ -115,8 +117,9 @@ kbd { font: 500 11px var(--mono); border: 1px solid var(--line); border-radius: 
   <span id="note" class="note">Not a medical device.</span>
   <div id="controls" class="controls">
     <button id="sound" class="primary">Start sound<kbd>S</kbd></button>
-    <button data-replay="freeze">Replay real freeze<kbd>1</kbd></button>
-    <button data-replay="long_freeze">Replay long freeze<kbd>2</kbd></button>
+    <label for="clip" class="sr">Patient freeze</label>
+    <select id="clip"></select>
+    <button id="play" class="primary">Play freeze<kbd>Space</kbd></button>
     <button id="stop">Stop<kbd>Esc</kbd></button>
     <button id="hide">Hide controls<kbd>H</kbd></button>
   </div>
@@ -241,16 +244,45 @@ function setCue(on, bpm) {
   setState(S.cue ? 'cue' : $('state').classList.contains('freeze') ? 'freeze' : 'walking');
 }
 
+// ---------- demo clips ----------
+// Real Daphnet freezes that play cleanly with the LIVE model (eager pocket model, 2026-12-05):
+// no beat before the freeze, one steady beat through it, stops after walking resumes.
+// Vetted by replaying all 104 freezes of 6-30 s through LiveDetector(holdout_subject=S)
+// (data/demo_clips_eager.json). These are showcase clips; overall results are in docs/results.md.
+// Each clip: 10 s walking, the freeze, 10 s after.
+const CLIPS = [
+  { subject: 9, run: 1, start_s: 623.42,  freeze_s: 13.8, beat: 0.75, note: 'cleanest' },
+  { subject: 3, run: 1, start_s: 1261.5,  freeze_s: 20.7, beat: 1.5,  note: 'longest' },
+  { subject: 9, run: 1, start_s: 1845.12, freeze_s: 15.0, beat: 1.5 },
+  { subject: 9, run: 1, start_s: 687.88,  freeze_s: 8.6,  beat: 0.25 },
+  { subject: 9, run: 1, start_s: 707.62,  freeze_s: 9.0,  beat: 0.5 },
+  { subject: 2, run: 1, start_s: 913.62,  freeze_s: 11.0, beat: 1.25 },
+  { subject: 5, run: 1, start_s: 1306.44, freeze_s: 10.2, beat: 1.25 },
+  { subject: 9, run: 1, start_s: 1920.25, freeze_s: 8.5,  beat: 1.75 },
+];
+CLIPS.forEach((c, i) => {
+  const o = document.createElement('option');
+  o.value = i;
+  o.textContent = `${i + 1} · Patient ${c.subject} · ${c.freeze_s} s freeze · beat +${c.beat} s${c.note ? ' · ' + c.note : ''}`;
+  $('clip').appendChild(o);
+});
+function play(i = Number($('clip').value)) {
+  const c = CLIPS[i];
+  $('clip').value = i;
+  send({ cmd: 'replay', clip: { subject: c.subject, run: c.run, start_s: c.start_s,
+    freeze_start_s: +(c.start_s + 10).toFixed(2), freeze_s: c.freeze_s, duration_s: +(c.freeze_s + 20).toFixed(1) } });
+}
+
 // ---------- controls ----------
 $('sound').onclick = enableSound;
-document.querySelectorAll('[data-replay]').forEach((b) => b.onclick = () => send({ cmd: 'replay', kind: b.dataset.replay }));
+$('play').onclick = () => play();
 $('stop').onclick = () => send({ cmd: 'stop_sim' });
 $('hide').onclick = () => $('controls').classList.toggle('hidden');
 document.addEventListener('keydown', (e) => {
-  if (e.target.tagName === 'INPUT') return;
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
   if (e.key === 's' || e.key === 'S') enableSound();
-  else if (e.key === '1') send({ cmd: 'replay', kind: 'freeze' });
-  else if (e.key === '2') send({ cmd: 'replay', kind: 'long_freeze' });
+  else if (e.key === ' ') { e.preventDefault(); play(); }
+  else if (/^[1-8]$/.test(e.key)) play(Number(e.key) - 1);
   else if (e.key === 'Escape') send({ cmd: 'stop_sim' });
   else if (e.key === 'h' || e.key === 'H') $('controls').classList.toggle('hidden');
 });
