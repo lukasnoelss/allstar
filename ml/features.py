@@ -140,6 +140,56 @@ def long_features_aligned(xyz: np.ndarray, n_short: int) -> np.ndarray:
     return out
 
 
+# ---------- gravity-free features (shared with the Twente dataset, 2026-12-05) ----------
+# The Twente ankle dataset (21 patients) ships acceleration band-passed 0.3-15 Hz (3rd-order
+# Butterworth), gravity removed, in m/s^2. To train on Daphnet + Twente together, every source
+# (Daphnet, Twente, live board) is brought to the same form: g units, band-passed 0.3-15 Hz,
+# then these orientation-free features. Rotation-invariant because the spectrum is the SUM of
+# the three axes' spectra (trace of the spectral matrix) and |d| is a vector norm.
+BP_BAND = (0.3, 15.0)
+G = 9.81
+
+
+def bandpass(xyz: np.ndarray, fs: float = FS) -> np.ndarray:
+    """Causal 3rd-order Butterworth 0.3-15 Hz per axis (same filter offline and live)."""
+    from scipy.signal import butter, sosfilt
+    sos = butter(3, BP_BAND, btype="bandpass", fs=fs, output="sos")
+    return sosfilt(sos, np.asarray(xyz, dtype=float), axis=0)
+
+
+def _bp_feature_names() -> list[str]:
+    return ["bp_std", "bp_loco_pow", "bp_frz_pow", "bp_total_pow", "bp_fi", "bp_dom_hz",
+            "bp_hi_pow", "bp_jerk", "bp_axis_ratio", "bp_peak_ratio"]
+
+
+BP_FEATURE_NAMES: list[str] = _bp_feature_names()
+_HI = _band(8.0, MAX_HZ)
+
+
+def bp_features_from_windows(d: np.ndarray) -> np.ndarray:
+    """(M, n, 3) band-passed acceleration in g -> (M, len(BP_FEATURE_NAMES))."""
+    d = np.asarray(d, dtype=float)
+    n = d.shape[1]
+    hann = np.hanning(n)[None, :, None]
+    spec = (np.abs(np.fft.rfft((d - d.mean(axis=1, keepdims=True)) * hann, n=max(NFFT, n), axis=1)) ** 2 / n).sum(axis=2)
+    f = np.fft.rfftfreq(max(NFFT, n), d=1.0 / FS)
+    band = lambda lo, hi: (f >= lo) & (f < hi)
+    loco, frz = spec[:, band(*LOCO_BAND)].sum(1), spec[:, band(*FREEZE_BAND)].sum(1)
+    allb = band(LOCO_BAND[0], MAX_HZ)
+    total, hi = spec[:, allb].sum(1), spec[:, band(8.0, MAX_HZ)].sum(1)
+    dom = f[allb][np.argmax(spec[:, allb], axis=1)]
+    peak = spec[:, allb].max(1)
+    mag = np.linalg.norm(d, axis=2)
+    ax_std = np.sort(d.std(axis=1), axis=1)                      # per-axis spread, sorted = rotation-robust-ish
+    return np.column_stack([
+        mag.std(1), np.log(loco + EPS), np.log(frz + EPS), np.log(total + EPS),
+        np.log((frz + EPS) / (loco + EPS)), dom, np.log(hi + EPS),
+        np.diff(mag, axis=1).std(1) * FS,
+        np.log((ax_std[:, 2] + EPS) / (ax_std[:, 0] + EPS)),
+        np.log((peak + EPS) / (total + EPS)),
+    ])
+
+
 def live_features(t_s: np.ndarray, xyz: np.ndarray) -> np.ndarray | None:
     """Features of the most recent 2 s of live board data (irregular ~50 Hz). None if < 2 s."""
     if len(t_s) < 4 or t_s[-1] - t_s[0] < WIN_S:

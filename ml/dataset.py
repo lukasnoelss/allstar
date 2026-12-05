@@ -16,8 +16,9 @@ import numpy as np
 import pandas as pd
 
 from ml.data import FS, load_daphnet
-from ml.features import (FEATURE_NAMES, LONG_FEATURE_NAMES, STEP, WIN, features_from_xyz,
-                         long_features_aligned, resample_uniform)
+from ml.features import (BP_FEATURE_NAMES, FEATURE_NAMES, LONG_FEATURE_NAMES, STEP, WIN, bandpass,
+                         bp_features_from_windows, features_from_xyz, long_features_aligned,
+                         resample_uniform, windows_of)
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / "data"
 BOARD_HZ = 50.0          # measured live rate (PLAN.md, Phase 1)
@@ -60,7 +61,8 @@ def make_windows(df: pd.DataFrame, sensor: str = "trunk", board_like: bool = Tru
         ends = np.arange(len(X)) * STEP + WIN - 1            # index of each window's last sample
         frac = np.array([lab_u[e - WIN + 1:e + 1].mean() for e in ends])
         XL = long_features_aligned(xyz_u, len(X))
-        w = pd.DataFrame(np.hstack([X, XL]), columns=FEATURE_NAMES + LONG_FEATURE_NAMES)
+        XB = bp_features_from_windows(windows_of(bandpass(xyz_u))[:len(X)])   # gravity-free (Twente-compatible)
+        w = pd.DataFrame(np.hstack([X, XL, XB]), columns=FEATURE_NAMES + LONG_FEATURE_NAMES + BP_FEATURE_NAMES)
         w.insert(0, "subject", subj)
         w.insert(1, "run", run)
         w.insert(2, "segment_start_s", float(t[0]))
@@ -74,7 +76,7 @@ def make_windows(df: pd.DataFrame, sensor: str = "trunk", board_like: bool = Tru
 
 def load_windows(sensor: str = "trunk", board_like: bool = True, rebuild: bool = False) -> pd.DataFrame:
     """Cached make_windows (building takes ~a minute)."""
-    path = CACHE_DIR / f"windows_v2_{sensor}{'_board' if board_like else ''}.parquet"
+    path = CACHE_DIR / f"windows_v3_{sensor}{'_board' if board_like else ''}.parquet"
     if path.exists() and not rebuild:
         return pd.read_parquet(path)
     print(f"[dataset] building windows for {sensor} (board_like={board_like}) ...")
