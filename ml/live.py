@@ -23,6 +23,8 @@ Replay (the main freeze demo, labelled "real patient recording"):
 from __future__ import annotations
 
 import json
+import os
+import time
 from collections import deque
 from collections.abc import Iterator
 from functools import lru_cache
@@ -107,6 +109,14 @@ class LiveDetector:
             self._history_rows = 1
             self._keep = self._threshold * BASELINE_KEEP_FACTOR
         self.cue = CueLogic()
+        # Raw recording of LIVE board data (never replay) when STEPBEAT_RECORD_DIR is set:
+        # one JSON line per batch {wall, t, ax, ay, az} -> data/live_tests/raw_<start>.jsonl.
+        # Used to add the team's own everyday movement as "not a freeze" training data.
+        self._rec = None
+        rec_dir = os.environ.get("STEPBEAT_RECORD_DIR")
+        if rec_dir and holdout_subject is None:
+            Path(rec_dir).mkdir(parents=True, exist_ok=True)
+            self._rec = open(Path(rec_dir) / f"raw_{time.strftime('%Y%m%d_%H%M%S')}.jsonl", "a")
         self._t: deque[float] = deque()
         self._xyz: deque[tuple[float, float, float]] = deque()
         self._rows: deque[np.ndarray] = deque(maxlen=max(self._history_rows, 1))
@@ -123,6 +133,10 @@ class LiveDetector:
         self.cue.reset()
 
     def add_batch(self, t_ms, ax, ay, az) -> list[dict]:
+        if self._rec is not None:
+            self._rec.write(json.dumps({"wall": time.time(), "t": list(t_ms), "ax": list(ax), "ay": list(ay),
+                                        "az": list(az)}) + "\n")
+            self._rec.flush()
         for t, x, y, z in zip(t_ms, ax, ay, az):
             ts = t / 1000.0
             if self._t and ts <= self._t[-1]:
